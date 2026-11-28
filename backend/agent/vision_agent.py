@@ -48,7 +48,7 @@ import httpx
 
 from tools.safety import SafetyGate
 from tools.event_bus import tool_bus
-from agent.state import ServerMessage
+from agent.state import ServerMessage, StepLedger
 from agent.abort import abort_controller
 from agent.task_plan import TaskPlan, build_plan, format_history
 from agent.plan_preview import PlanPreview, extract_files
@@ -590,6 +590,9 @@ class VisionAgent:
         self.loop_detector = LoopDetector()
         self.plan: Optional[TaskPlan] = None
         self.last_preview: Optional[PlanPreview] = None
+        # Bounded working memory of already executed steps, fed into every VLM
+        # iteration so a small local model does not repeat successful actions.
+        self.ledger = StepLedger()
         self._recovery_attempts = 0
         self._recovery_hint = ""
         # Last capture detail, exposed for logging and tests.
@@ -729,6 +732,37 @@ class VisionAgent:
         tool_bus.emit(ServerMessage(type="transcript", text=spoken, role="system"))
         return True
 
+    def _click_a11y_control(self, name: str, role: str | None = None) -> bool:
+        """Click a named control via the native accessibility tree (fast path).
+
+        Returns False when the control is not exposed (e.g. a custom canvas),
+        letting the caller escalate to Set-of-Marks VLM grounding.
+        """
+        if not name:
+            return False
+        try:
+            from tools.a11y_tree import capture_tree, find_control
+
+            tree = capture_tree(
+                getattr(self, "_width", None), getattr(self, "_height", None)
+            )
+            control = find_control(tree.elements, name, role=role)
+            if control is None:
+                return False
+            self.controller.click(control.center_x, control.center_y)
+            self.ledger.record(
+                step_index=len(self.ledger.entries) + 1,
+                subgoal=f"click {name}",
+                tool_used="a11y_tree.click",
+                target=name,
+                screen_changed=True,
+                result_summary=f"clicked {control.role} '{control.name}'",
+            )
+            return True
+        except Exception:  # pragma: no cover - a11y is an optional fast path
+            logger.debug("Accessibility click failed", exc_info=True)
+            return False
+
     def _vision_model_available(self) -> tuple[bool, str]:
         """Check the exact vision model this agent will call before any action."""
         try:
@@ -794,11 +828,13 @@ class VisionAgent:
         # budget so the agent does not stop halfway through an app workflow.
         steps = max_steps or 0
         self.history = []
+        self.ledger = StepLedger()  # fresh working memory for each task
         self.abort.reset()  # a fresh task clears any previous abort signal
         self.loop_detector.reset()
         self._recovery_attempts = 0
         self._recovery_hint = ""
         self._fail_streak = 0
+        self._last_screen_changed = False
 
         # 1) Plan: break a multi-step goal into ordered subgoals, or reuse the
         #    approved preview so execution matches what the user heard.
@@ -1090,6 +1126,14 @@ class VisionAgent:
                         self._speak("All steps are done.")
                         return f"Task finished after {step} step(s)."
 
+            self.ledger.record(
+                step_index=step,
+                subgoal=active.text if active else goal,
+                tool_used=f"{action} (vlm)",
+                target=str(coords or text or element_id or ""),
+                screen_changed=getattr(self, "_last_screen_changed", False),
+                result_summary=thought or record.result or "action executed",
+            )
             self.history.append(record)
             time.sleep(STEP_SETTLE_S)
 
@@ -1110,6 +1154,7 @@ class VisionAgent:
             result = verify_action(action.lower(), before_png, after_png)
             record = {"action": action, **{k: (v.value if hasattr(v, "value") else v) for k, v in result.items()}}
             logger.info("Post-action verification: %s", record)
+            self._last_screen_changed = bool(result.get("changed"))
             if result["verdict"].value == "no_change" and not result["satisfied"]:
                 self._recovery_attempts += 1
                 self._recovery_hint = (
@@ -1450,6 +1495,11 @@ class VisionAgent:
             system += "\n" + app_section
         if plan is not None:
             system += "\n" + plan.progress_section()
+        ledger_section = (
+            self.ledger.prompt_section() if hasattr(self, "ledger") else ""
+        )
+        if ledger_section:
+            system += "\n" + ledger_section
         if recovery_hint:
             system += "\n" + recovery_hint
 
@@ -1569,7 +1619,14 @@ class VisionAgent:
         elif action == "TYPE" and text:
             self.controller.type_text(text)
         elif action == "KEY" and text:
-            self.controller.press_key(text)
+            # Skill packs and VLMs emit combos like "shift+a" or "ctrl+z".
+            # pyautogui.press() ignores modifiers, so use the controller's
+            # hotkey helper for multi-key chords; single keys stay unchanged.
+            keys = [part.strip() for part in str(text).replace("+", ",").split(",") if part.strip()]
+            if len(keys) > 1 and hasattr(self.controller, "hotkey"):
+                self.controller.hotkey(*keys)
+            else:
+                self.controller.press_key(text)
         elif action == "WAIT":
             time.sleep(STEP_SETTLE_S)
         else:

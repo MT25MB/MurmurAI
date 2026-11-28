@@ -13,13 +13,15 @@ import re
 from agent.abort import is_abort_phrase
 
 STOP_RE = re.compile(
-    r"\b(stop|abort|cancel|halt)\b[^.!?]{0,40}"
+    r"^\s*(?:stop|abort|cancel|halt)\s*[.!]?\s*$"  # bare "stop" during a job
+    r"|\b(stop|abort|cancel|halt)\b[^.!?]{0,40}"
     r"\b(automation|task|job|what you'?re doing|vision loop)\b",
     re.IGNORECASE,
 )
 STATUS_RE = re.compile(
     r"\b(what'?s|what is|how'?s|how is)\b[^.!?]{0,30}\b(going on|happening|status)\b"
-    r"|\bstatus\b|\bhow'?s it going\b",
+    r"|\bstatus\b|\bhow'?s it going\b"
+    r"|\bwhat\s+are\s+you\s+(?:doing|up\s+to)\b",  # natural mid-job question
     re.IGNORECASE,
 )
 SCREEN_RE = re.compile(

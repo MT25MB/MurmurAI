@@ -88,6 +88,71 @@ class ServerMessage(BaseModel):
         return self.model_dump_json(exclude_none=True)
 
 
+@dataclass(frozen=True)
+class StepEntry:
+    """One compact line of a multi-step task's working memory."""
+
+    step_index: int
+    subgoal: str
+    tool_used: str
+    target: str
+    screen_changed: bool
+    result_summary: str
+
+    def spoken(self) -> str:
+        change = "changed" if self.screen_changed else "no visual change"
+        return (
+            f"Step {self.step_index}: {self.subgoal}. "
+            f"Used {self.tool_used} on {self.target or 'screen'} ({change}). "
+            f"{self.result_summary}"
+        )
+
+
+@dataclass
+class StepLedger:
+    """Bounded record of what has already happened in the active task.
+
+    This is working memory passed back into each VLM iteration so a local model
+    does not repeat a successful action or lose track of remaining subgoals.
+    Only the most recent ``max_entries`` lines are kept to avoid context bloat.
+    """
+
+    entries: list[StepEntry] = field(default_factory=list)
+    max_entries: int = 8
+
+    def record(
+        self,
+        step_index: int,
+        subgoal: str,
+        tool_used: str,
+        target: str,
+        screen_changed: bool,
+        result_summary: str,
+    ) -> StepEntry:
+        entry = StepEntry(
+            step_index=step_index,
+            subgoal=str(subgoal)[:120],
+            tool_used=str(tool_used)[:40],
+            target=str(target)[:120],
+            screen_changed=bool(screen_changed),
+            result_summary=" ".join(str(result_summary).split())[:160],
+        )
+        self.entries.append(entry)
+        if len(self.entries) > self.max_entries:
+            self.entries = self.entries[-self.max_entries:]
+        return entry
+
+    def clear(self) -> None:
+        self.entries.clear()
+
+    def prompt_section(self) -> str:
+        """Compact ledger text for a VLM prompt, newest last."""
+        if not self.entries:
+            return ""
+        lines = [entry.spoken() for entry in self.entries]
+        return "Steps already taken:\n" + "\n".join(lines) + "\nDo not repeat a completed step."
+
+
 @dataclass
 class ConfirmationRequest:
     request_id: str

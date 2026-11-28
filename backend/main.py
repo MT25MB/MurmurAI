@@ -93,6 +93,9 @@ class AppState:
         self.muted = False
         # Typed commands get text replies only; spoken turns use local TTS.
         self.last_input_mode = "voice"
+        # Working memory of the running multi-step task, read by the fast
+        # mid-job status head and cleared when the task finishes or aborts.
+        self.active_task: Optional[dict] = None
         self._shutting_down = False
 
     def session_for(self, websocket: WebSocket) -> SessionState:
@@ -919,11 +922,36 @@ async def _try_mid_job_intent(session: SessionState, send, text: str) -> bool:
     intent = classify(text)
     if intent == "stop":
         abort_controller.abort("user said stop mid-job")
+        # Persist verified progress so "resume my last task" can continue.
+        task = app_state.active_task
+        if task and task.get("subgoals"):
+            try:
+                from agent.checkpoint import record_progress
+
+                record_progress(
+                    str(task.get("goal", "")),
+                    list(task["subgoals"]),
+                    list(task.get("completed", [])),
+                    # step_index in working memory is 1-based; checkpoints are 0-based.
+                    max(0, int(task.get("step_index", 1)) - 1),
+                )
+            except Exception:  # pragma: no cover - checkpoint is best effort
+                logger.debug("Checkpoint on stop failed", exc_info=True)
+        app_state.active_task = None
         await send(ServerMessage(type="automation_stopped", text="Automation stopped."))
         await _set_state(send, session, "IDLE")
         return True
     if intent == "status":
-        reply = "I'm here and listening. Say stop to cancel a job."
+        task = app_state.active_task
+        if task and task.get("subgoals"):
+            index = int(task.get("step_index", 0))
+            reply = (
+                f"Step {index} of {len(task['subgoals'])}: "
+                f"{task['subgoals'][min(index - 1, len(task['subgoals']) - 1)]}. "
+                "Say stop to cancel."
+            )
+        else:
+            reply = "I'm here and listening. Say stop to cancel a job."
         session.add_turn("assistant", reply)
         await _speak_and_return(session, send, reply)
         return True
@@ -1183,6 +1211,20 @@ async def handle_text_input(
         try:
             from agent.vision_agent import run_agent_method
 
+            # Seed the fast-head working memory with a deterministic plan so
+            # "what are you doing?" can answer mid-run without a model call.
+            # Fast working-memory seed; the visual planner refines this inside
+            # run_visual_task without blocking the fast head on a model call.
+            seed_steps = [
+                part.strip() for part in re.split(r"[,;]|\s+(?:and|then)\s+", text, flags=re.I)
+                if part.strip()
+            ] or [text]
+            app_state.active_task = {
+                "goal": text,
+                "subgoals": seed_steps,
+                "completed": [],
+                "step_index": 1,
+            }
             reply = await asyncio.to_thread(run_agent_method, "run_visual_task", text)
         except Exception as exc:
             logger.exception("Multi-step visual task failed")
@@ -1191,6 +1233,8 @@ async def handle_text_input(
                 f"I couldn't finish that multi-step task: {reason}. "
                 "Say 'stop' to cancel, or try again."
             )
+        finally:
+            app_state.active_task = None
         session.add_turn("assistant", reply)
         await _speak_and_return(session, send, reply)
         return
