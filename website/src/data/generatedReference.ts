@@ -638,6 +638,14 @@ export const generatedReference: GeneratedReference = {
         "examples": [
           "Search my documents"
         ]
+      },
+      {
+        "name": "reload_skill_packs",
+        "description": "Reload app skill packs from disk without restarting Murmur AI.",
+        "parameters": [],
+        "examples": [
+          "Reload skill packs"
+        ]
       }
     ]
   }

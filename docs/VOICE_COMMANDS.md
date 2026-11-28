@@ -148,6 +148,7 @@ Other registered local tools.
 | Command | What it does | Say it like this |
 | --- | --- | --- |
 | `search_my_documents` | Search the user's opted-in local documents (Documents and Desktop) by meaning and keywords, returning the best matching passage. Use for 'what did my lease say about subletting' or 'find the doc mentioning API key rotati | "Search my documents" |
+| `reload_skill_packs` | Reload app skill packs from disk without restarting Murmur AI. | "Reload skill packs" |
 
 ## Voice settings
 

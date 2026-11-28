@@ -200,9 +200,17 @@ async def lifespan(app: FastAPI):
         asyncio.to_thread(mcp_manager.manager.reload)
     )
 
+    # Hot-reload declarative .murmur-skill packs without a restart.
+    from skills.pack_loader import get_watcher
+
+    get_watcher().start()
+
     yield
 
     app_state._shutting_down = True
+    from skills.pack_loader import get_watcher
+
+    get_watcher().stop()
     if app_state.setup_task:
         app_state.setup_task.cancel()
     if app_state.warm_task:
@@ -1190,6 +1198,8 @@ async def handle_text_input(
         return
     if await _try_plugin_phrase(session, send, text):
         return
+    if await _try_skill_phrase(session, send, text):
+        return
     if await _try_demo_phrase(session, send, text):
         return
     if await _try_settings_phrase(session, send, text):
@@ -1576,6 +1586,35 @@ async def _try_plugin_phrase(session: SessionState, send, text: str) -> bool:
     return False
 
 
+# ---- declarative app skill packs ----
+
+_SKILL_LIST_RE = re.compile(
+    r"\b(list|show|what|which)\b.*\b(skill packs?|app packs?|skills?)\b"
+    r"|\b(skill packs?|app packs?)\b.*\b(installed|available|loaded)\b",
+    re.IGNORECASE,
+)
+_SKILL_RELOAD_RE = re.compile(
+    r"\b(reload|refresh)\b.*\b(skill packs?|app packs?|skills?)\b", re.IGNORECASE
+)
+
+
+async def _try_skill_phrase(session: SessionState, send, text: str) -> bool:
+    """List or hot-reload declarative skill packs without a model call."""
+    from skills.pack_loader import get_watcher, reload_packs
+
+    lowered = text or ""
+    if _SKILL_RELOAD_RE.search(lowered):
+        packs = await asyncio.to_thread(reload_packs)
+        reply = f"Reloaded {len(packs)} skill pack{'s' if len(packs) != 1 else ''}."
+    elif _SKILL_LIST_RE.search(lowered):
+        reply = get_watcher().list_spoken()
+    else:
+        return False
+    await send(ServerMessage(type="info", text=reply))
+    await _speak_and_return(session, send, reply)
+    return True
+
+
 # ---- guided eyes-free demo ----
 
 _DEMO_START_RE = re.compile(
@@ -1799,6 +1838,8 @@ async def _on_utterance_async(
     if await _try_update_verbal_confirmation(session, send, text):
         return
     if await _try_plugin_phrase(session, send, text):
+        return
+    if await _try_skill_phrase(session, send, text):
         return
     if await _try_demo_phrase(session, send, text):
         return
