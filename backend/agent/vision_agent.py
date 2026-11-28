@@ -685,7 +685,15 @@ class VisionAgent:
         except Exception:
             logger.debug("Dynamic resolution check failed; using standard capture", exc_info=True)
 
-        png, width, height = self.controller.capture(max_dim=max_dim)
+        try:
+            png, width, height = self.controller.capture(max_dim=max_dim)
+        except Exception as exc:
+            detail = " ".join(str(exc).split())[:160]
+            raise RuntimeError(
+                "I can't see the screen in this session, so GUI steps like clicking "
+                "and typing can't be verified. Open Murmur AI in an interactive "
+                f"desktop session (not a headless or locked RDP session). ({detail})"
+            ) from exc
         self.last_capture_detail = "high-resolution" if max_dim else "standard"
         return png, width, height
 
