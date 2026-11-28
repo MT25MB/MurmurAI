@@ -317,6 +317,8 @@ class LocalSpeaker:
     # ---- internals ----
 
     def _run_speak(self, text: str) -> None:
+        self._speak_started = time.monotonic()
+        self._tts_first_byte_recorded = False
         try:
             engine = self._resolve_engine()
             if engine == "kokoro":
@@ -337,6 +339,16 @@ class LocalSpeaker:
 
     def _stream_audio(self, audio: np.ndarray, sample_rate: int) -> None:
         """Play audio via sounddevice, honoring interrupt/stop."""
+        if not getattr(self, "_tts_first_byte_recorded", True):
+            self._tts_first_byte_recorded = True
+            try:
+                from agent.context_governor import get_governor
+
+                get_governor().observe(
+                    "tts_first_byte", time.monotonic() - getattr(self, "_speak_started", time.monotonic())
+                )
+            except Exception:  # pragma: no cover - telemetry must never block speech
+                pass
         if self._interrupted:
             return
         try:

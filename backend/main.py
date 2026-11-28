@@ -329,8 +329,45 @@ async def health() -> JSONResponse:
             "listening": app_state.listening_task is not None
             and not app_state.listening_task.done(),
             "os_permissions": app_state.os_permissions,
+            "performance": _performance_summary(),
         }
     )
+
+
+def _performance_summary() -> dict:
+    """In-memory rolling medians only; never persisted or sent off-machine."""
+    from agent.context_governor import get_governor
+
+    return get_governor().summary()
+
+
+_PERFORMANCE_RE = re.compile(
+    r"\b(how fast are you|how'?s (?:your )?speed|performance stats?|timings?)\b",
+    re.IGNORECASE,
+)
+
+
+async def _try_performance_phrase(session: SessionState, send, text: str) -> bool:
+    if not _PERFORMANCE_RE.search(text or ""):
+        return False
+    perf = _performance_summary()
+    latencies = perf["latency"]
+    parts = []
+    for label, key in (
+        ("speech to text", "stt_s"), ("thinking", "llm_step_s"),
+        ("screen reading", "vlm_step_s"), ("control lookup", "a11y_s"),
+        ("speaking", "tts_first_byte_s"),
+    ):
+        value = latencies.get(key)
+        if value is not None:
+            parts.append(f"{label} {value:.2f} seconds")
+    reply = (
+        "Here are my rolling times: " + "; ".join(parts) + "."
+        if parts else "I haven't collected enough timings yet."
+    )
+    await send(ServerMessage(type="info", text=reply))
+    await _speak_and_return(session, send, reply)
+    return True
 
 
 # ---- first-run setup HTTP endpoints ----
@@ -1200,6 +1237,8 @@ async def handle_text_input(
         return
     if await _try_skill_phrase(session, send, text):
         return
+    if await _try_performance_phrase(session, send, text):
+        return
     if await _try_demo_phrase(session, send, text):
         return
     if await _try_settings_phrase(session, send, text):
@@ -1840,6 +1879,8 @@ async def _on_utterance_async(
     if await _try_plugin_phrase(session, send, text):
         return
     if await _try_skill_phrase(session, send, text):
+        return
+    if await _try_performance_phrase(session, send, text):
         return
     if await _try_demo_phrase(session, send, text):
         return

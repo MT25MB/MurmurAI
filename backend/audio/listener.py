@@ -244,7 +244,11 @@ class VoiceListener:
             logger.debug("Ignoring sub-threshold utterance")
             return
 
+        from agent.context_governor import get_governor
+
+        started = time.monotonic()
         text = self._transcribe(pcm)
+        get_governor().observe("stt", time.monotonic() - started)
         if text and self.on_utterance:
             try:
                 self.on_utterance(text)

@@ -688,6 +688,12 @@ class VisionAgent:
         except Exception:
             logger.debug("Dynamic resolution check failed; using standard capture", exc_info=True)
 
+        # Governor downshifts resolution when rolling VLM latency is over target.
+        if max_dim:
+            from agent.context_governor import get_governor
+
+            max_dim = get_governor().capture_scale(max_dim, self.model)
+
         try:
             png, width, height = self.controller.capture(max_dim=max_dim)
         except Exception as exc:
@@ -916,6 +922,9 @@ class VisionAgent:
                     logger.exception("SoM annotation failed; using raw screenshot")
 
             b64 = self.controller.to_base64(annotated_png)
+            from agent.context_governor import get_governor
+
+            get_governor().visual.add(step, b64)
 
             # --- ask the VLM (plan + bounded recent history + recovery hint) ---
             thought, action, element_id, coords, drag_to, text, subgoal_done = self._ask_vlm(
@@ -1385,7 +1394,13 @@ class VisionAgent:
         # forced; the prompt already asks for JSON and `_parse_vlm_json` extracts
         # it from plain text (including fenced replies).
         _ = format_json
-        response = self._client.post("/api/chat", json=payload)
+        from agent.context_governor import get_governor
+
+        started = time.monotonic()
+        try:
+            response = self._client.post("/api/chat", json=payload)
+        finally:
+            get_governor().observe("vlm_step", time.monotonic() - started)
         status = getattr(response, "status_code", 200)
         detail = ""
 
@@ -1502,6 +1517,13 @@ class VisionAgent:
             system += "\n" + ledger_section
         if recovery_hint:
             system += "\n" + recovery_hint
+        # Steps older than the visual window arrive as compact text only, so
+        # KV-cache stays flat on 10+ step workflows.
+        from agent.context_governor import get_governor
+
+        older = get_governor().visual.compact_history(getattr(self, "ledger", None))
+        if older:
+            system += "\nCollapsed earlier steps:\n" + older[:600]
 
         prompt = (
             f"Screen resolution: {width}x{height}.\n"
@@ -1692,8 +1714,11 @@ class VisionAgent:
 def a11y_context(width: int, height: int) -> str:
     """Compact accessibility context for the VLM, empty when unavailable."""
     from tools.a11y_tree import a11y_table, capture_tree
+    from agent.context_governor import get_governor
 
+    started = time.monotonic()
     tree = capture_tree(int(width), int(height))
+    get_governor().observe("a11y", time.monotonic() - started)
     if tree.available and tree.elements:
         return (
             "\nNative accessibility controls (prefer these by name for "

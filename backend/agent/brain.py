@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Any, Callable, Optional
 
 import httpx
@@ -400,8 +401,15 @@ class Brain:
         model: str | None = None,
         tools: list[dict] | None = None,
     ) -> dict[str, Any]:
+        from agent.context_governor import get_governor
+
+        governor = get_governor()
+        started = time.monotonic()
         if self.local_endpoint is not None:
-            return self.local_endpoint.chat(messages, tools=tools)
+            try:
+                return self.local_endpoint.chat(messages, tools=tools)
+            finally:
+                governor.observe("llm_step", time.monotonic() - started)
 
         payload: dict[str, Any] = {
             "model": model or self.model,
@@ -427,6 +435,7 @@ class Brain:
                 resp = self._client.post("/api/chat", json=payload)
                 resp.raise_for_status()
                 data = resp.json()
+        governor.observe("llm_step", time.monotonic() - started)
         return data
 
     def stream_sentences(self, messages: list[dict[str, str]], model: str | None = None):
