@@ -1241,6 +1241,11 @@ class VisionAgent:
             return "abort:no-guidance"
         return f"guidance:{answer.strip()}"
 
+    # Once a GPU-backed vision model fails to allocate its buffers on this
+    # machine, every later attempt fails the same way. Remember the CPU-only
+    # fallback per model so the rest of the task does not keep retrying GPU.
+    _VISION_CPU_FALLBACK: set[str] = set()
+
     @staticmethod
     def _ollama_error(response) -> str:
         """Pull Ollama's own error message without leaking HTTP client details."""
@@ -1250,6 +1255,19 @@ class VisionAgent:
         except Exception:
             detail = getattr(response, "text", "") or ""
         return " ".join(str(detail or "").split())[:240]
+
+    @staticmethod
+    def _is_gpu_memory_error(detail: str) -> bool:
+        """True when Ollama failed to allocate GPU/Vulkan buffers for the model."""
+        lowered = (detail or "").lower()
+        return any(
+            marker in lowered
+            for marker in (
+                "vulkan", "out-of-memory", "out of memory", "memory allocation",
+                "failed to allocate buffer", "kv cache", "gpu buffer",
+                "no vram", "cuda error", "gpu offload",
+            )
+        )
 
     @staticmethod
     def _shrink_b64_png(b64_png: str, max_dim: int = 768) -> str | None:
@@ -1290,27 +1308,59 @@ class VisionAgent:
             "stream": False,
             "keep_alive": os.getenv("OLLAMA_KEEP_ALIVE", "30m"),
         }
+        # If this model already failed on GPU/Vulkan buffers, go straight to
+        # CPU inference instead of repeating a known-failing allocation.
+        if self.model in self._VISION_CPU_FALLBACK:
+            payload["options"] = {"num_gpu": 0}
         # Ollama's vision models can return empty content when format=json is
         # forced; the prompt already asks for JSON and `_parse_vlm_json` extracts
         # it from plain text (including fenced replies).
         _ = format_json
         response = self._client.post("/api/chat", json=payload)
         status = getattr(response, "status_code", 200)
+        detail = ""
 
-        # A 500 on a high-resolution capture is usually Ollama running out of
-        # vision context. Retry once with a smaller image and context before
-        # giving up, so one oversized frame does not kill the whole task.
         if status >= 500:
             detail = self._ollama_error(response)
-            smaller = self._shrink_b64_png(b64_png)
-            if smaller:
-                payload["messages"][1]["images"] = [smaller]
-                payload["options"] = {"num_ctx": 4096}
+
+            # GPU/Vulkan OOM is the most common failure on machines with a weak
+            # iGPU. A CPU-only retry works with the same downloaded weights and
+            # needs no network. Persist it for the rest of the session.
+            if self._is_gpu_memory_error(detail) and self.model not in self._VISION_CPU_FALLBACK:
+                self._VISION_CPU_FALLBACK.add(self.model)
+                payload["options"] = {"num_gpu": 0}
+                logger.warning(
+                    "Vision model %s could not use the GPU; falling back to CPU. "
+                    "This will be slower. Detail: %s", self.model, detail[:160]
+                )
+                try:
+                    from tools.event_bus import ServerMessage, tool_bus
+                    tool_bus.emit(ServerMessage(
+                        type="transcript",
+                        text="Screen reading is running on CPU because the GPU ran out of memory. It will be a bit slower.",
+                        role="system",
+                    ))
+                except Exception:  # pragma: no cover - reporting must never block
+                    pass
                 response = self._client.post("/api/chat", json=payload)
                 status = getattr(response, "status_code", 200)
+                detail = self._ollama_error(response) if status >= 500 else ""
+
+            # A remaining 500 on a high-resolution capture is usually Ollama
+            # running out of vision context. Retry once with a smaller image.
+            if status >= 500:
+                smaller = self._shrink_b64_png(b64_png)
+                if smaller:
+                    payload["messages"][1]["images"] = [smaller]
+                    options = dict(payload.get("options") or {})
+                    options.setdefault("num_ctx", 4096)
+                    payload["options"] = options
+                    response = self._client.post("/api/chat", json=payload)
+                    status = getattr(response, "status_code", 200)
+                    detail = self._ollama_error(response) if status >= 500 else ""
 
         if status >= 400 or not getattr(response, "is_success", True):
-            detail = self._ollama_error(response) or "no detail reported"
+            detail = detail or self._ollama_error(response) or "no detail reported"
             raise RuntimeError(
                 f"Local vision model could not answer ({status}): {detail}"
             )

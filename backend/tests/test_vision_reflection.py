@@ -120,6 +120,54 @@ def test_vision_server_error_retries_with_a_smaller_capture(monkeypatch, tmp_pat
     assert calls[1]["options"]["num_ctx"] == 4096
 
 
+def test_gpu_oom_falls_back_to_cpu_and_remembers_it(monkeypatch, tmp_path):
+    """A Vulkan OOM must retry on CPU and skip GPU on all later calls."""
+    from agent.vision_agent import VisionAgent
+
+    VisionAgent._VISION_CPU_FALLBACK.discard("qwen2.5vl:7b")
+    agent = _agent(monkeypatch, tmp_path)
+    calls = []
+
+    class Response:
+        def __init__(self, status, payload):
+            self.status_code = status
+            self.is_success = status < 400
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+        @property
+        def text(self):
+            return ""
+
+    import copy
+
+    class Client:
+        def post(self, path, json):
+            calls.append(copy.deepcopy(json))
+            if len(calls) == 1:
+                return Response(500, {"error": "failed to allocate Vulkan0 buffer 1048576000: out-of-memory"})
+            return Response(200, {"message": {"content": "{}"}})
+
+    agent._client = Client()
+    try:
+        # First call: GPU attempt fails, CPU retry succeeds.
+        agent._chat_with_image("System", "Prompt", "BASE64PNG")
+        assert len(calls) == 2
+        assert calls[0].get("options", {}).get("num_gpu") != 0
+        assert calls[1]["options"]["num_gpu"] == 0
+        assert "qwen2.5vl:7b" in VisionAgent._VISION_CPU_FALLBACK
+
+        # Second call: goes straight to CPU, no GPU attempt.
+        agent._chat_with_image("System", "Prompt", "BASE64PNG")
+        assert len(calls) == 3
+        assert calls[2]["options"]["num_gpu"] == 0
+    finally:
+        VisionAgent._VISION_CPU_FALLBACK.discard("qwen2.5vl:7b")
+        agent.abort.remove_listener(agent._announce_stop)
+
+
 def test_vision_errors_are_plain_english_without_http_details(monkeypatch, tmp_path):
     import pytest
 
