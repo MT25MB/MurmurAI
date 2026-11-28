@@ -400,11 +400,27 @@ class ScreenController:
 
     def capture(self, max_dim: Optional[int] = None) -> tuple[bytes, int, int]:
         self._sync_monitor()
-        shot = self._sct.grab(self.monitor)
-        img = np.array(shot)  # BGRA
-        h, w = img.shape[:2]
-        rgb = img[:, :, :3][:, :, ::-1].copy()  # BGRA->RGB
-        pil = self._array_to_pil(rgb)
+        try:
+            shot = self._sct.grab(self.monitor)
+            img = np.array(shot)  # BGRA
+            h, w = img.shape[:2]
+            rgb = img[:, :, :3][:, :, ::-1].copy()  # BGRA->RGB
+            pil = self._array_to_pil(rgb)
+        except Exception as exc:
+            # mss uses GDI BitBlt on Windows, which fails in some remote/headless
+            # or driver-restricted sessions. PIL.ImageGrab uses a different
+            # capture path and works there. Both are fully local.
+            lowered = str(exc).lower()
+            if mss is None or ("bitblt" not in lowered and "graphics" not in lowered):
+                raise
+            logger.warning("mss capture failed (%s); trying PIL.ImageGrab", str(exc)[:120])
+            from PIL import ImageGrab
+
+            mon = self.monitor
+            bbox = (mon["left"], mon["top"], mon["left"] + mon["width"], mon["top"] + mon["height"])
+            grabbed = ImageGrab.grab(bbox=bbox)
+            pil = grabbed.convert("RGB")
+            w, h = pil.size
 
         # Adaptive cap from the hardware profile. Downscaling before base64
         # encoding cuts VLM inference time substantially on 4K/high-DPI screens.

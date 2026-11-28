@@ -162,6 +162,31 @@ def _capture_agent(monkeypatch, tmp_path, model, title):
     return agent, controller
 
 
+def test_capture_falls_back_to_pil_when_mss_bitblt_fails(monkeypatch):
+    """Some sessions deny mss GDI capture; PIL.ImageGrab is a local fallback."""
+    import agent.vision_agent as va
+
+    class FakeSct:
+        def grab(self, _monitor):
+            raise OSError("BitBlt failed: Windows graphics function failed")
+
+    controller = ScreenController.__new__(ScreenController)
+    controller._sct = FakeSct()
+    controller.monitor_index = 1
+    controller.follow_focused = False
+    controller._sync_monitor = lambda: None
+    controller.monitor = {"left": 0, "top": 0, "width": 640, "height": 360}
+    monkeypatch.setattr(va, "mss", object())  # present, so the fallback is allowed
+
+    grabbed = Image.new("RGB", (640, 360), (40, 80, 120))
+    import PIL.ImageGrab
+    monkeypatch.setattr(PIL.ImageGrab, "grab", lambda *a, **k: grabbed)
+
+    png, w, h = controller.capture(max_dim=0)
+    assert (w, h) == (640, 360)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
 def test_dynamic_resolution_capture_for_dense_creative_app(monkeypatch, tmp_path):
     agent, controller = _capture_agent(monkeypatch, tmp_path, "qwen3.5:9b", "Blender 4.2")
     try:
