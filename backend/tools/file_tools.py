@@ -54,6 +54,36 @@ def _speak(text: str) -> None:
         logger.debug("File summary speech failed", exc_info=True)
 
 
+def search_my_documents(query: str, limit: int = 5) -> str:
+    """Search opted-in local documents by meaning and keywords, fully locally."""
+    from memory.semantic_index import get_index
+
+    try:
+        index = get_index()
+        # Keep indexing off the critical path; a cold query still searches
+        # whatever is already indexed and returns immediately.
+        try:
+            index.index_incremental(max_files=25)
+        except Exception:
+            logger.debug("Background document indexing skipped", exc_info=True)
+        hits = index.search(query, limit=limit)
+    except Exception as exc:
+        return f"I couldn't search your documents: {exc}"
+
+    if not hits:
+        return "I couldn't find anything matching that in your indexed documents."
+
+    lines = [f"I found {len(hits)} passage{'s' if len(hits) != 1 else ''}."]
+    for number, hit in enumerate(hits, 1):
+        lines.append(
+            f"{number}. {hit.path}. {hit.snippet} "
+            f"(relevance {hit.score:.2f}, {hit.source})."
+        )
+    summary = " ".join(lines)
+    _speak(summary)
+    return summary
+
+
 def resolve_location(location: str = "home") -> Path:
     key = (location or "home").strip().lower()
     if key in LOCATION_PRESETS:
@@ -377,6 +407,27 @@ def organize_files(
 
 
 FILE_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_my_documents",
+            "description": (
+                "Search the user's opted-in local documents (Documents and Desktop) "
+                "by meaning and keywords, returning the best matching passage. "
+                "Use for 'what did my lease say about subletting' or 'find the doc "
+                "mentioning API key rotation'. Fully local, no cloud calls."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Words or a natural-language question."},
+                    "limit": {"type": "integer", "description": "Maximum passages to return."},
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    },
     {
         "type": "function",
         "function": {

@@ -333,9 +333,18 @@ def dispatch_tool(name: str, arguments: dict, safety: SafetyGate) -> str:
             arguments.get("directory", "downloads"),
             int(arguments.get("limit", 5) or 5),
         )
-    if name in ("find_files", "read_document_aloud", "organize_files"):
-        from .file_tools import find_files, organize_files, read_document_aloud
+    if name in ("search_my_documents", "find_files", "read_document_aloud", "organize_files"):
+        from .file_tools import (
+            find_files,
+            organize_files,
+            read_document_aloud,
+            search_my_documents,
+        )
 
+        if name == "search_my_documents":
+            return search_my_documents(
+                arguments.get("query", ""), int(arguments.get("limit", 5) or 5)
+            )
         if name == "find_files":
             return find_files(
                 arguments.get("query", ""),

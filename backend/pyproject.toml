@@ -42,7 +42,7 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["audio*", "agent*", "tools*", "system*", "security*", "remote*"]
+include = ["audio*", "agent*", "tools*", "system*", "security*", "remote*", "memory*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

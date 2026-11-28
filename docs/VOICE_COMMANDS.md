@@ -17,6 +17,7 @@ and default configuration in this exact release.
 - [Diagnostics and updates](#diagnostics-and-updates)
 - [Privacy, secrets, and memory](#privacy-secrets-and-memory)
 - [Plugins, recipes, and skills](#plugins-recipes-and-skills)
+- [More actions](#more-actions)
 - [Voice settings](#voice-settings)
 - [Built-in skill packs](#built-in-skill-packs)
 - [Default pronunciations](#default-pronunciations)
@@ -139,6 +140,14 @@ Manage local MCP plugins, lookup recipes, and app skill packs.
 | `list_tool_recipes` | List reviewed local look-up tools the user has enabled. | "List my tool recipes" |
 | `run_tool_recipe` | Run an enabled local look-up tool with one text input. | "Run the lookup recipe" |
 | `list_skill_packs` | List available declarative app workflow packs and their shortcuts. | "Which app skills are available?" |
+
+## More actions
+
+Other registered local tools.
+
+| Command | What it does | Say it like this |
+| --- | --- | --- |
+| `search_my_documents` | Search the user's opted-in local documents (Documents and Desktop) by meaning and keywords, returning the best matching passage. Use for 'what did my lease say about subletting' or 'find the doc mentioning API key rotati | "Search my documents" |
 
 ## Voice settings
 
