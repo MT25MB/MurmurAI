@@ -1,10 +1,10 @@
 # Homebrew Cask template for Murmur AI (Apple Silicon).
 # Placeholders are filled by scripts/sync_packaging.py on every release.
 cask "murmur-ai" do
-  version "1.2.82"
-  sha256 "33EE40C584E52F3F5B08568DF90511A0D68B6D248CB241603AA84B6FE21FEFDC"
+  version "1.2.83"
+  sha256 "F33EDB8DDBBA64F4680792D63782C0E79EDDB50275F22E21790AF3CACB37260A"
 
-  url "https://github.com/MT25MB/MurmurAI/releases/download/v1.2.82/Murmur.AI_1.2.82_aarch64.dmg"
+  url "https://github.com/MT25MB/MurmurAI/releases/download/v1.2.83/Murmur.AI_1.2.83_aarch64.dmg"
   name "Murmur AI"
   desc "100% local voice-controlled desktop agent"
   homepage "https://MT25MB.github.io/MurmurAI/"
