@@ -1,7 +1,7 @@
 # WinGet manifest template for Murmur AI.
 # Placeholders are filled by scripts/sync_packaging.py on every release.
 PackageIdentifier: MT25MB.MurmurAI
-PackageVersion: "1.2.84"
+PackageVersion: "1.2.85"
 PackageLocale: en-US
 Publisher: Murmur AI contributors
 PublisherUrl: https://github.com/MT25MB/MurmurAI
@@ -12,8 +12,8 @@ InstallerType: msi
 Installers:
   - Arch: x64
     InstallerType: msi
-    InstallerUrl: "https://github.com/MT25MB/MurmurAI/releases/download/v1.2.84/Murmur.AI_1.2.84_x64_en-US.msi"
-    InstallerSha256: "1687777B793CA33092F1BF4A6CE4978E504C316B8CCBB07D54B691862BE5D1C5"
+    InstallerUrl: "https://github.com/MT25MB/MurmurAI/releases/download/v1.2.85/Murmur.AI_1.2.84_x64_en-US.msi"
+    InstallerSha256: "5ADC43314EB3ABE9EEE4973426149BF00D1E23CB88B96E93F33072C46E989E73"
     Scope: machine
 ManifestType: singleton
 ManifestVersion: 1.6.0
