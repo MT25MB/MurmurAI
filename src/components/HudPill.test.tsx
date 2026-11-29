@@ -340,7 +340,7 @@ describe("HudPill", () => {
 
     const region = screen.getByRole("region", { name: /status and controls/i });
     expect(region).toHaveClass("h-[260px]");
-    expect(region).toHaveClass("overflow-hidden");
+    expect(region).toHaveClass("overflow-y-auto");
     const log = screen.getByRole("log", { name: /murmur ai transcript/i });
     expect(log.parentElement).toHaveClass("overflow-y-auto");
   });
