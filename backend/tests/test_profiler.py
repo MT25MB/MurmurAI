@@ -95,7 +95,10 @@ def test_nvidia_vram_parses_smi(monkeypatch):
 
 # ---- tier recommendations ----
 
-def test_high_tier_config_uses_current_models():
+def test_high_tier_config_uses_current_models(monkeypatch):
+    # KEEP_ALIVE reads OLLAMA_KEEP_ALIVE at import time; pin it so this test is
+    # hermetic regardless of the ambient shell environment.
+    monkeypatch.setattr(profiler, "KEEP_ALIVE", "30m")
     cfg = profiler.recommend_config(HardwareProfile(
         total_ram_gb=32, vram_gb=8, cpu_cores=16, compute_backend="CUDA", tier="high"
     ))
@@ -394,6 +397,11 @@ def test_explicit_legacy_vision_model_is_not_replaced(monkeypatch):
 
 def test_warm_models_posts_keep_alive(monkeypatch):
     calls = []
+
+    # warm_models posts KEEP_ALIVE imported into setup.py at module load; pin it
+    # so this test is hermetic regardless of the ambient shell environment.
+    monkeypatch.setattr(app_setup, "KEEP_ALIVE", "30m")
+    monkeypatch.setattr(profiler, "KEEP_ALIVE", "30m")
 
     class FakeResp:
         status_code = 200
