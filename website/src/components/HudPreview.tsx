@@ -20,7 +20,7 @@ const phases: Record<Phase, { label: string; color: string; line: string; sub: s
     label: "THINKING",
     color: "var(--color-muted)",
     line: "resolving intent → tool plan → qwen2.5:7b",
-    sub: "local inference · 0 ms to cloud",
+    sub: "local inference · no network",
   },
   EXECUTING: {
     label: "EXECUTING",
@@ -112,14 +112,19 @@ export default function HudPreview() {
   const meta = phases[phase];
 
   return (
-    <div className="hud-panel scanlines relative w-full max-w-xl overflow-hidden">
+    <div className="relative w-full max-w-xl">
+      <div aria-hidden="true" className="glow-orb absolute inset-x-10 -top-12 h-52" />
+      <div className="hud-panel scanlines relative overflow-hidden">
       {/* top chrome */}
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full" style={{ background: meta.color }} />
+          <span
+            className="pulse-dot h-2 w-2 rounded-full"
+            style={{ background: meta.color, color: meta.color }}
+          />
           <span className="mono-label text-ink">murmur / agent</span>
         </div>
-        <span className="mono-label">local build</span>
+        <span className="mono-label">local build · 127.0.0.1</span>
       </div>
 
       {/* waveform */}
@@ -160,6 +165,7 @@ export default function HudPreview() {
             aria-hidden="true"
           />
         ))}
+      </div>
       </div>
     </div>
   );

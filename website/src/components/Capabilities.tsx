@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import SectionHeading from "./SectionHeading";
+import Spotlight from "./Spotlight";
 
 type Workflow = {
   id: string;
@@ -77,13 +79,14 @@ export default function Capabilities() {
 
   return (
     <section id="capabilities" className="mx-auto max-w-7xl px-5 py-24 sm:px-8">
-      <div className="flex flex-col gap-3">
-        <h2 className="max-w-2xl text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
-          Ask a question and get an answer. Or tell it to do the work.
-        </h2>
-      </div>
+      <SectionHeading
+        index="02"
+        eyebrow="Capabilities"
+        title="Ask a question and get an answer. Or tell it to do the work."
+        description="Three traces from a local run: finding your way around a canvas-heavy app, installing something after you approve it, and an audit showing nothing leaves your machine."
+      />
 
-      <div className="mt-10 grid gap-6 lg:grid-cols-[380px_1fr]">
+      <div className="mt-12 grid gap-6 lg:grid-cols-[380px_1fr]">
         {/* Tab list */}
         <div role="tablist" aria-label="Capabilities" aria-orientation="vertical" className="flex min-w-0 flex-col gap-2">
           {workflows.map((w, i) => (
@@ -99,39 +102,53 @@ export default function Capabilities() {
               onKeyDown={onKeyDown}
               className="tab-button min-w-0"
             >
-              <div>
-                <p className="text-sm font-semibold text-ink">{w.title}</p>
-                <p className="mt-1 text-xs leading-relaxed text-muted">{w.blurb}</p>
+              <div className="flex w-full items-start gap-3">
+                <span aria-hidden="true" className="mono-label mt-0.5 shrink-0 text-blue">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-ink">{w.title}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-muted">{w.blurb}</p>
+                </div>
               </div>
             </button>
           ))}
+          <p aria-hidden="true" className="mono-label mt-1 px-1">
+            ← → to switch
+          </p>
         </div>
 
         {/* Panel */}
-        <div
-          role="tabpanel"
-          id={`panel-${current.id}`}
-          aria-labelledby={`tab-${current.id}`}
-          className="panel min-w-0 overflow-hidden"
-        >
-          <div className="flex items-center justify-between border-b border-border px-4 py-3">
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-red" />
-              <span className="mono-label text-ink">agent trace · {current.id}</span>
+        <Spotlight className="min-w-0">
+          <div
+            role="tabpanel"
+            id={`panel-${current.id}`}
+            aria-labelledby={`tab-${current.id}`}
+            className="panel min-w-0 overflow-hidden"
+          >
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+              <div className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-red" />
+                <span className="mono-label text-ink">agent trace · {current.id}</span>
+              </div>
+              <span className="mono-label">stdout</span>
             </div>
-            <span className="mono-label">stdout</span>
+            <div className="scanlines min-h-[300px] bg-obsidian/60 p-5 sm:p-7">
+              <pre className="space-y-1.5 overflow-x-auto font-mono text-xs leading-relaxed sm:text-[13px]">
+                {current.lines.map((l, i) => (
+                  <div key={i} className={toneClass[l.tone]}>
+                    <span className="mr-3 select-none text-border">{String(i + 1).padStart(2, "0")}</span>
+                    {l.text}
+                  </div>
+                ))}
+              </pre>
+            </div>
+            <div className="flex items-center justify-between border-t border-border px-4 py-2.5">
+              <span className="mono-label">localhost only · no egress</span>
+              <span className="mono-label text-blue">exit 0</span>
+            </div>
           </div>
-          <div className="scanlines min-h-[300px] bg-obsidian/60 p-5 sm:p-7">
-            <pre className="space-y-1.5 overflow-x-auto font-mono text-xs leading-relaxed sm:text-[13px]">
-              {current.lines.map((l, i) => (
-                <div key={i} className={toneClass[l.tone]}>
-                  <span className="mr-3 select-none text-border">{String(i + 1).padStart(2, "0")}</span>
-                  {l.text}
-                </div>
-              ))}
-            </pre>
-          </div>
-        </div>
+        </Spotlight>
       </div>
     </section>
   );

@@ -1,13 +1,14 @@
 @import "tailwindcss";
 
 /* ===========================================================================
-   Murmur AI, "Instrument" design system
-   Exact OKLCH-derived shades, locked after measuring every rendered pair.
-   Primitives are defined here; components only use the semantic tokens below.
+   Murmur AI · "Instrument" design system, v2
+   Locked palette (see AGENTS.md): obsidian / surface / border / ink / muted,
+   blue derived from the logo and red reserved for execution + alerts.
+   Components use the semantic tokens below; primitives live here.
    =========================================================================== */
 
 @theme {
-  /* Neutral ramp (slate/obsidian, hue 265) */
+  /* Neutral ramp (obsidian, hue 265) */
   --color-obsidian: #080a0f;
   --color-surface: #10141b;
   --color-surface-2: #1b1f28;
@@ -28,6 +29,13 @@
   /* Fonts: system stacks, no downloads, no licensing risk. */
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Motion: one expo ease for entrances, one spring for tactile presses. */
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-snap: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  --animate-marquee: marquee 38s linear infinite;
+  --animate-float: float 8s ease-in-out infinite;
 }
 
 :root {
@@ -39,17 +47,20 @@
   text-rendering: optimizeLegibility;
 }
 
-html { scroll-behavior: smooth; }
+html {
+  scroll-behavior: smooth;
+  /* Sticky nav clearance for every #anchor without per-section scroll-mt. */
+  scroll-padding-top: 5.5rem;
+}
 body { margin: 0; min-width: 320px; }
 
-/* Selection */
 ::selection { background: var(--color-blue-fill); color: #fff; }
 
 /* Focus ring: blue, always visible for keyboard users. */
-:where(a, button, summary, [tabindex]):focus-visible {
+:where(a, button, summary, [tabindex], input):focus-visible {
   outline: 2px solid var(--color-blue);
   outline-offset: 3px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 /* Thin, technical scrollbar */
@@ -58,7 +69,7 @@ body { margin: 0; min-width: 320px; }
 ::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 10px; border: 2px solid var(--color-obsidian); }
 ::-webkit-scrollbar-thumb:hover { background: var(--color-muted); }
 
-/* ---- Shared utility surfaces (semantic tokens only) ---- */
+/* ---- Layout / typography primitives ---- */
 
 @utility panel {
   background: var(--color-surface);
@@ -90,7 +101,45 @@ body { margin: 0; min-width: 320px; }
   background: linear-gradient(90deg, var(--color-border), transparent);
 }
 
-/* ---- Interaction primitives: eight states, one accent, no hover lift ---- */
+/* Small uppercase kicker above a section title. */
+@utility eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+@utility section-title {
+  font-size: clamp(1.9rem, 3.4vw, 2.9rem);
+  line-height: 1.06;
+  letter-spacing: -0.03em;
+  font-weight: 600;
+  color: var(--color-ink);
+  text-wrap: balance;
+}
+
+@utility section-copy {
+  max-width: 38rem;
+  font-size: 0.95rem;
+  line-height: 1.7;
+  color: var(--color-muted);
+  text-wrap: pretty;
+}
+
+/* Headline sheen: ink fading to muted. Decorative span only. */
+@utility text-gradient {
+  background-image: linear-gradient(100deg, var(--color-ink) 15%, var(--color-muted) 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ---- Interaction primitives ---- */
 @layer components {
   .btn-primary,
   .btn-secondary,
@@ -101,21 +150,26 @@ body { margin: 0; min-width: 320px; }
     justify-content: center;
     gap: 8px;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: 9px;
     font-family: var(--font-sans);
     font-size: 0.875rem;
     font-weight: 500;
     line-height: 1.4;
     cursor: pointer;
     text-decoration: none;
-    transition: background-color 140ms ease-out, border-color 140ms ease-out,
-      color 140ms ease-out, filter 140ms ease-out, transform 80ms ease-out;
+    transition:
+      background-color 160ms var(--ease-expo),
+      border-color 160ms var(--ease-expo),
+      color 160ms var(--ease-expo),
+      filter 160ms var(--ease-expo),
+      transform 120ms var(--ease-snap);
   }
 
   .btn-primary {
     padding: 14px 24px;
     background: var(--color-blue-fill);
     color: #fff;
+    box-shadow: 0 10px 30px -12px color-mix(in srgb, var(--color-blue-fill) 70%, transparent);
   }
   .btn-primary:hover { filter: brightness(1.08); }
   .btn-primary:active { transform: scale(0.97); }
@@ -153,21 +207,29 @@ body { margin: 0; min-width: 320px; }
   }
   .tab-button:hover { border-color: var(--color-muted); }
   .tab-button[aria-selected="true"] {
-    background: color-mix(in srgb, var(--color-blue-deep) 20%, var(--color-surface));
+    background: color-mix(in srgb, var(--color-blue-deep) 22%, var(--color-surface));
     border-color: var(--color-blue);
   }
   .tab-button:active { transform: scale(0.99); }
 
   .nav-link {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 12px;
+    border-radius: 8px;
     font-family: var(--font-sans);
     font-size: 0.8125rem;
     font-weight: 500;
     color: color-mix(in srgb, var(--color-ink) 70%, transparent);
     text-decoration: none;
-    transition: color 140ms ease-out;
+    transition: color 140ms ease-out, background-color 140ms ease-out;
   }
   .nav-link:hover,
   .nav-link:focus-visible { color: var(--color-blue); }
+  .nav-link[aria-current="location"] {
+    color: var(--color-ink);
+    background: var(--color-surface-2);
+  }
 
   .footer-link {
     display: inline-flex;
@@ -178,6 +240,7 @@ body { margin: 0; min-width: 320px; }
     font-weight: 500;
     color: color-mix(in srgb, var(--color-ink) 70%, transparent);
     text-decoration: none;
+    transition: color 140ms ease-out;
   }
   .footer-link:hover,
   .footer-link:focus-visible { color: var(--color-blue); }
@@ -185,9 +248,10 @@ body { margin: 0; min-width: 320px; }
   /* The signature panel carries the only non-zero offset shadow. */
   .hud-panel {
     border: 1px solid var(--color-border);
-    border-radius: 14px;
-    background: var(--color-surface);
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+    box-shadow: 0 24px 80px -24px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+    backdrop-filter: blur(8px);
   }
 
   :where(.btn-primary, .btn-secondary, .nav-action, .tab-button, .footer-link, a, button):disabled {
@@ -195,6 +259,25 @@ body { margin: 0; min-width: 320px; }
     cursor: not-allowed;
     pointer-events: none;
   }
+}
+
+/* ---- Atmosphere ---- */
+
+/* Faint blueprint grid, masked to fade out downward. Decorative only. */
+.grid-backdrop {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--color-border) 38%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-border) 38%, transparent) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(ellipse 85% 65% at 50% 0%, #000 25%, transparent 78%);
+  mask-image: radial-gradient(ellipse 85% 65% at 50% 0%, #000 25%, transparent 78%);
+  pointer-events: none;
+}
+
+.glow-orb {
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-blue) 20%, transparent), transparent);
+  filter: blur(48px);
+  pointer-events: none;
 }
 
 /* Scanline texture for the HUD preview. */
@@ -208,13 +291,43 @@ body { margin: 0; min-width: 320px; }
   );
 }
 
-/* One deliberate entrance sequence. */
+/* Pointer-tracked sheen on cards. Paint-only: no layout, no re-render. */
+.spotlight { position: relative; }
+.spotlight::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 0%),
+    color-mix(in srgb, var(--color-blue) 14%, transparent),
+    transparent 65%
+  );
+  opacity: 0;
+  transition: opacity 300ms var(--ease-expo);
+}
+.spotlight:hover::before { opacity: 1; }
+@media (hover: none) {
+  .spotlight::before { display: none; }
+}
+
+/* ---- Motion ---- */
+
+/* Scroll reveal: content is visible by default; the effect arms itself only
+   when IntersectionObserver exists and reduced motion is off. */
+.reveal { transition: opacity 700ms var(--ease-expo), transform 700ms var(--ease-expo); }
+.reveal[data-armed="true"]:not(.is-shown) {
+  opacity: 0;
+  transform: translateY(18px);
+}
+
+/* One deliberate entrance sequence for above-the-fold content. */
 @keyframes rise {
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: none; }
 }
-
-.rise { animation: rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.rise { animation: rise 0.7s var(--ease-expo) both; }
 .delay-1 { animation-delay: 0.08s; }
 .delay-2 { animation-delay: 0.16s; }
 .delay-3 { animation-delay: 0.24s; }
@@ -227,6 +340,26 @@ body { margin: 0; min-width: 320px; }
 
 @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
 .caret { animation: blink 1.05s steps(1) infinite; }
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
+
+@keyframes marquee {
+  to { transform: translateX(-50%); }
+}
+.marquee {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: var(--animate-marquee);
+}
+.marquee:hover .marquee-track { animation-play-state: paused; }
 
 /* Respect reduced motion: remove all decorative motion. */
 @media (prefers-reduced-motion: reduce) {

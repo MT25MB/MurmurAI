@@ -66,8 +66,11 @@ export default function DownloadButton() {
       </a>
 
       {state.kind === "ready" && (
-        <span className="mono-label max-w-full break-words">
-          Latest {state.tag} · suggested for {OS_LABEL[state.os]}: {state.asset.name} · {assetSize(state.asset.size)}
+        <span className="mono-label flex max-w-full items-start gap-2 break-words">
+          <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue" />
+          <span>
+            Latest {state.tag} · {OS_LABEL[state.os]}: {state.asset.name} · {assetSize(state.asset.size)}
+          </span>
         </span>
       )}
     </div>
