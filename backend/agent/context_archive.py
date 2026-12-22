@@ -140,7 +140,16 @@ class ContextArchive:
                 wanted = int(step)
             except (TypeError, ValueError):
                 wanted = -1
-            rows = [row for row in rows if int(row.get("step", -1)) == wanted]
+            filtered = []
+            for row in rows:
+                # The archive is a plain file on disk: one malformed row must
+                # not crash a voice command.
+                try:
+                    if int(row.get("step", -1)) == wanted:
+                        filtered.append(row)
+                except (TypeError, ValueError):
+                    continue
+            rows = filtered
             subject = f"step {wanted}"
         elif query:
             needle = str(query).lower()

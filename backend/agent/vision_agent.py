@@ -164,7 +164,9 @@ def _action_target(element_id, coords, text) -> str:
         except (TypeError, ValueError, IndexError):
             return "coordinates"
     if text:
-        return f"text {str(text)[:40]!r}"
+        # Never persist typed content: it can be a password, PHI or a private
+        # message. The length is enough to correlate the journal entry.
+        return f"text ({len(str(text))} chars)"
     return ""
 
 # Global capture target shared by every ScreenController. None means "follow
@@ -993,15 +995,16 @@ class VisionAgent:
                 return f"Automation stopped: {self.abort.reason} (after {step - 1} steps)."
             timer.mark_step()
 
-            # If the plan is complete, finish cleanly.
-            if self.plan.all_done:
-                return self._finish_text(step - 1)
-
             # Fold instructions spoken while the task was running into the plan
-            # before the next decision.
+            # before deciding it is finished: a late "also save it" must not be
+            # dropped just because the last subgoal completed.
             updates = steering.drain()
             if updates:
                 self._apply_steering(updates)
+
+            # If the plan is complete, finish cleanly.
+            if self.plan.all_done:
+                return self._finish_text(step - 1)
 
             active = self.plan.current()
             if active is None:
@@ -1164,7 +1167,7 @@ class VisionAgent:
                         ),
                     ))
                     self._speak(f"Done: {active.text}")
-                if self.plan.all_done:
+                if self.plan.all_done and not steering.pending():
                     return self._finish_text(step)
                 continue
 
@@ -1360,7 +1363,7 @@ class VisionAgent:
                         [s.text for s in self.plan.subgoals if s.done],
                         self.plan.active_index,
                     )
-                    if self.plan.all_done:
+                    if self.plan.all_done and not steering.pending():
                         return self._finish_text(step)
 
             self.ledger.record(
