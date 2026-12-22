@@ -923,8 +923,10 @@ class VisionAgent:
                 goal, max_steps, dry_run=True, plan=plan, skip_indices=skip_indices
             )
         from system import user_activity
+        from agent.pause import pause_controller
 
         user_activity.reset()  # no stale anchor from a previous task
+        pause_controller.reset()  # a new task starts unpaused
         observation_registry.clear()  # observations never outlive their task
         self._reconcile_last_action()
         steering.start(goal)
@@ -994,6 +996,10 @@ class VisionAgent:
             if self.abort.is_aborted():
                 return f"Automation stopped: {self.abort.reason} (after {step - 1} steps)."
             timer.mark_step()
+
+            # "Hold on" pauses between actions; abort always wins.
+            if self._wait_if_paused():
+                return f"Automation stopped: {self.abort.reason} (after {step - 1} steps)."
 
             # Fold instructions spoken while the task was running into the plan
             # before deciding it is finished: a late "also save it" must not be
@@ -1642,6 +1648,24 @@ class VisionAgent:
         self._speak(message)
         tool_bus.emit(ServerMessage(type="transcript", text=message, role="system"))
         journal.reconcile(str(row.get("id", "")))
+
+    def _wait_if_paused(self) -> bool:
+        """Block while the user asked to pause. Returns True if aborted."""
+        from agent.pause import pause_controller
+
+        if not pause_controller.is_paused():
+            return self.abort.is_aborted()
+        spoken = "Paused. Say resume when you want me to continue."
+        self._speak(spoken)
+        tool_bus.emit(ServerMessage(type="transcript", text=spoken, role="system"))
+        while pause_controller.is_paused():
+            # Real Event wait, unaffected by patched sleeps in tests.
+            if self.abort.wait(0.5):
+                return True
+        resumed = "Resuming."
+        self._speak(resumed)
+        tool_bus.emit(ServerMessage(type="transcript", text=resumed, role="system"))
+        return False
 
     def _yield_to_user(self) -> str:
         """Pause while a person is using the computer.

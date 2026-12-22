@@ -1000,6 +1000,31 @@ async def _try_guide_phrase(session: SessionState, send, text: str) -> bool:
 async def _try_mid_job_intent(session: SessionState, send, text: str) -> bool:
     """Fast local head: stop/status/screen are answered without a model call."""
     from agent.mid_job import classify
+    from agent.pause import pause_controller
+    from agent.steering import steering
+
+    value = (text or "").strip()
+    # "Hold on" pauses a running task without cancelling it; "resume" continues.
+    if re.fullmatch(
+        r"(?:please\s+)?(?:pause|hold on|wait a (?:moment|second)|stop for a moment)\s*[.!]?",
+        value,
+        re.IGNORECASE,
+    ):
+        if steering.is_active():
+            pause_controller.pause()
+            await _speak_and_return(session, send, "Paused. Say resume to continue.")
+            return True
+        return False
+    if re.fullmatch(
+        r"(?:please\s+)?(?:resume|continue|keep going|unpause)\s*[.!]?",
+        value,
+        re.IGNORECASE,
+    ):
+        if pause_controller.is_paused():
+            pause_controller.resume()
+            await _speak_and_return(session, send, "Resuming.")
+            return True
+        return False
 
     intent = classify(text)
     if intent == "stop":
