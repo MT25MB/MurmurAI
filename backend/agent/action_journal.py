@@ -8,6 +8,10 @@ replays it automatically.
 
 This mirrors NOCA's interrupted-step reconciliation: an action with an unknown
 outcome is reconciled with the person, not repeated.
+
+Journal writes fail silently: journaling is a safety aid, never a requirement
+for acting. If the disk is unavailable, the action proceeds without a journal
+entry rather than blocking.
 """
 
 from __future__ import annotations

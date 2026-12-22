@@ -42,6 +42,14 @@ export type ServerMessage =
   | { type: "guidance_required"; request_id: string; text: string }
   | { type: "automation_stopped"; text: string }
   | { type: "progress"; text: string; percent?: number }
+  | {
+      type: "pull_progress";
+      model: string;
+      text: string;
+      percent: number;
+      detail: string;
+    }
+  | { type: "pull_complete"; model: string; text: string }
   | { type: "error"; detail: string }
   | { type: "info"; text: string }
   | {

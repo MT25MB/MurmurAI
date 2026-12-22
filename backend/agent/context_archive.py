@@ -6,6 +6,10 @@ to ledger text. This archive persists that text (never images) per task under
 and the user can ask "what happened at step 3" without holding anything in RAM.
 
 The archive is bounded, local-only and safe to delete at any time.
+
+All disk operations fail silently: the archive is a recall aid, never a
+requirement for acting. If a write or read fails, the agent continues without
+the archive entry rather than blocking on disk I/O.
 """
 
 from __future__ import annotations

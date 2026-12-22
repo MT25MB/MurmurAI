@@ -84,7 +84,12 @@ class Observation:
 
 
 def _preflight_frame(png_bytes: bytes, max_dim: int = 320) -> bytes:
-    """Small PNG kept for the preflight diff (bounded memory per observation)."""
+    """Small PNG kept for the preflight diff (bounded memory per observation).
+
+    If PIL is unavailable or the capture is corrupt, fall back to the original
+    bytes. The screen diff still works on the full-size frame; it just uses more
+    memory. This must never block an action — the observation remains valid.
+    """
     try:
         from PIL import Image
 
@@ -94,7 +99,7 @@ def _preflight_frame(png_bytes: bytes, max_dim: int = 320) -> bytes:
         image.save(buffer, format="PNG")
         return buffer.getvalue()
     except Exception:  # pragma: no cover - corrupt capture
-        logger.debug("Preflight frame conversion failed", exc_info=True)
+        logger.debug("Preflight frame conversion failed; using full-size frame", exc_info=True)
         return png_bytes
 
 
