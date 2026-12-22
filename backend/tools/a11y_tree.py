@@ -56,6 +56,11 @@ def _screen_size() -> tuple[int, int]:
         return (1920, 1080)
 
 
+def screen_size() -> tuple[int, int]:
+    """Public screen size for callers mapping normalized boxes to pixels."""
+    return _screen_size()
+
+
 def _normalize(x1, y1, x2, y2, sw, sh) -> tuple[float, float, float, float]:
     return (
         round(x1 / sw * 1000, 1),

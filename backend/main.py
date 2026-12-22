@@ -960,6 +960,43 @@ async def _try_monitor_switch(session, send, text: str) -> bool:
     return True
 
 
+_GUIDE_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:show me where|guide me to|point (?:me )?(?:at|to)|"
+    r"where (?:is|do i find|can i find))\b(.*)$",
+    re.IGNORECASE,
+)
+
+# Pronouns have no control name; the brain resolves them from session context.
+_VAGUE_GUIDE = {"it", "this", "that", "them", "there", "button", "thing"}
+
+
+def _guide_query(raw: str) -> str:
+    """Turn 'the save button is' into a control name to look up."""
+    query = re.sub(r"\s+", " ", raw or "").strip(" .?!")
+    query = re.sub(r"^(?:the|a|an|my)\s+", "", query, flags=re.IGNORECASE)
+    query = re.sub(
+        r"\s+(?:is|located|at|on the screen|in the app)\s*$", "", query, flags=re.IGNORECASE
+    )
+    return query.strip(" .?!")
+
+
+async def _try_guide_phrase(session: SessionState, send, text: str) -> bool:
+    """Point at a named on-screen control and explain where it is."""
+    match = _GUIDE_RE.match(text or "")
+    if not match:
+        return False
+    query = _guide_query(match.group(1))
+    if not query or query.lower() in _VAGUE_GUIDE:
+        return False
+    from agent.guide import guide_to_control
+
+    reply = await asyncio.to_thread(guide_to_control, query)
+    await send(ServerMessage(type="info", text=reply))
+    await emit_transcript(session, send, reply, "system")
+    await _set_state(send, session, "IDLE")
+    return True
+
+
 async def _try_mid_job_intent(session: SessionState, send, text: str) -> bool:
     """Fast local head: stop/status/screen are answered without a model call."""
     from agent.mid_job import classify
@@ -989,17 +1026,43 @@ async def _try_mid_job_intent(session: SessionState, send, text: str) -> bool:
     if intent == "status":
         task = app_state.active_task
         if task and task.get("subgoals"):
-            index = int(task.get("step_index", 0))
+            subgoals = task["subgoals"]
+            try:
+                index = max(1, int(task.get("step_index") or 1))
+            except (TypeError, ValueError):
+                index = 1
             reply = (
-                f"Step {index} of {len(task['subgoals'])}: "
-                f"{task['subgoals'][min(index - 1, len(task['subgoals']) - 1)]}. "
+                f"Step {index} of {len(subgoals)}: "
+                f"{subgoals[min(index - 1, len(subgoals) - 1)]}. "
                 "Say stop to cancel."
             )
         else:
-            reply = "I'm here and listening. Say stop to cancel a job."
+            from agent.steering import steering
+
+            owner = steering.owner()
+            reply = (
+                f"I'm working on: {owner}. Say stop to cancel."
+                if owner
+                else "I'm here and listening. Say stop to cancel a job."
+            )
         session.add_turn("assistant", reply)
         await _speak_and_return(session, send, reply)
         return True
+    if intent == "chat":
+        from agent.steering import steering
+
+        if steering.is_active():
+            # Never swallow a yes/no meant for a held approval or update prompt,
+            # or the answer to a "I'm stuck, what should I do?" guidance question.
+            if tool_bus.pending_ids() or tool_bus.guidance_ids() or app_state.pending_update:
+                return False
+            if _YES_RE.search(text) or _NO_RE.search(text):
+                return False
+            if steering.push(text):
+                reply = f"Got it. Adjusting: {' '.join((text or '').split())[:140]}"
+                session.add_turn("assistant", reply)
+                await _speak_and_return(session, send, reply)
+                return True
     # Screen questions still go to the brain: its describe_screen tool knows
     # whether vision is available and speaks a clear error when it isn't.
     return False
@@ -1229,6 +1292,8 @@ async def handle_text_input(
         return
     if await _try_monitor_switch(session, send, text):
         return
+    if await _try_guide_phrase(session, send, text):
+        return
     if await _try_update_check_phrase(session, send, text):
         return
     if await _try_update_verbal_confirmation(session, send, text):
@@ -1244,6 +1309,8 @@ async def handle_text_input(
     if await _try_settings_phrase(session, send, text):
         return
     if await _try_context_phrase(session, send, text):
+        return
+    if await _try_archive_phrase(session, send, text):
         return
     if await _try_mid_job_intent(session, send, text):
         return
@@ -1723,6 +1790,32 @@ async def _try_settings_phrase(session: SessionState, send, text: str) -> bool:
 
 # ---- clipboard / active context ----
 
+# ---- context archive (recall compacted history) ----
+
+_ARCHIVE_RE = re.compile(
+    r"\b(?:what happened at|what did you see at|recall) step (\d+)\b"
+    r"|\brecall (?:the )?(?:context|archive)\b(?:\s+(?:about|for)\s+(.+))?",
+    re.IGNORECASE,
+)
+
+
+async def _try_archive_phrase(session: SessionState, send, text: str) -> bool:
+    """Answer questions from the on-disk context archive, without a model."""
+    match = _ARCHIVE_RE.search(text or "")
+    if not match:
+        return False
+    from agent.context_archive import archive
+
+    if match.group(1):
+        reply = archive.describe(step=int(match.group(1)))
+    else:
+        reply = archive.describe(query=(match.group(2) or "").strip())
+    await send(ServerMessage(type="info", text=reply))
+    await emit_transcript(session, send, reply, "system")
+    await _set_state(send, session, "IDLE")
+    return True
+
+
 async def _try_context_phrase(session: SessionState, send, text: str) -> bool:
     """Answer clipboard and recent-file questions locally."""
     from tools import context_tools
@@ -1872,6 +1965,8 @@ async def _on_utterance_async(
         return
     if await _try_monitor_switch(session, send, text):
         return
+    if await _try_guide_phrase(session, send, text):
+        return
     if await _try_update_check_phrase(session, send, text):
         return
     if await _try_update_verbal_confirmation(session, send, text):
@@ -1888,7 +1983,11 @@ async def _on_utterance_async(
         return
     if await _try_context_phrase(session, send, text):
         return
+    if await _try_archive_phrase(session, send, text):
+        return
 
+    if await _try_mid_job_intent(session, send, text):
+        return
     # Verbal "yes, confirm" / "no, cancel" can answer a pending spoken prompt.
     if _try_verbal_confirmation(text) is not None:
         await send(ServerMessage(type="text_output", text=text))

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import CursorOverlay from "./CursorOverlay";
 
 const overlayWindowMock = vi.hoisted(() => ({
@@ -62,5 +62,36 @@ describe("CursorOverlay", () => {
   it("renders nothing until the agent acts", () => {
     render(<CursorOverlay />);
     expect(document.querySelector('[aria-hidden="true"]')).toBeNull();
+  });
+
+  it("draws a guidance annotation and clears it on request", async () => {
+    render(<CursorOverlay />);
+    await waitFor(() => expect(sockets.length).toBe(1));
+
+    act(() =>
+      sockets[0].onmessage?.({
+        data: JSON.stringify({
+          type: "annotation",
+          kind: "ring",
+          x: 640,
+          y: 360,
+          w: 200,
+          h: 100,
+          text: "Save",
+          color: "blue",
+        }),
+      })
+    );
+
+    const ring = document.querySelector('[data-annotation="ring"]');
+    expect(ring).not.toBeNull();
+    expect(screen.getByText("Save")).toBeInTheDocument();
+
+    act(() =>
+      sockets[0].onmessage?.({
+        data: JSON.stringify({ type: "annotation", kind: "clear", x: 0, y: 0 }),
+      })
+    );
+    expect(document.querySelector('[data-annotation="ring"]')).toBeNull();
   });
 });

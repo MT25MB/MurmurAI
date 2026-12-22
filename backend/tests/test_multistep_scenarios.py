@@ -52,6 +52,10 @@ class FakeController:
         self._index = 0
 
     def capture(self, max_dim=None):
+        # A preflight (max_dim=320) re-reads the *current* screen; it must not
+        # advance the scripted frame sequence. Only the VLM's own captures do.
+        if max_dim == 320 and self._index > 0:
+            return self._frames[min(self._index - 1, len(self._frames) - 1)], 640, 360
         frame = self._frames[min(self._index, len(self._frames) - 1)]
         self._index += 1
         return frame, 640, 360

@@ -62,6 +62,7 @@ class ServerMessage(BaseModel):
         "transcript",
         "activity",
         "cursor",
+        "annotation",
         "autostart",
     ]
     ts: float | None = None
@@ -82,7 +83,10 @@ class ServerMessage(BaseModel):
     notes: str | None = None     # spoken release summary
     x: int | None = None         # cursor overlay: physical screen pixel
     y: int | None = None
-    kind: str | None = None      # click | drag | type
+    kind: str | None = None      # click | drag | type, or annotation shape
+    w: int | None = None         # annotation box width (physical px)
+    h: int | None = None         # annotation box height (physical px)
+    color: str | None = None     # annotation color token: blue | red
 
     def to_json(self) -> str:
         return self.model_dump_json(exclude_none=True)

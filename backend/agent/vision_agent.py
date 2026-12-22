@@ -50,9 +50,14 @@ from tools.safety import SafetyGate
 from tools.event_bus import tool_bus
 from agent.state import ServerMessage, StepLedger
 from agent.abort import abort_controller
-from agent.task_plan import TaskPlan, build_plan, format_history
+from agent.steering import steering
+from agent.task_plan import Subgoal, TaskPlan, build_plan, format_history
 from agent.plan_preview import PlanPreview, extract_files
 from agent.model_names import normalize_model
+from agent.observation import ELEMENT_MOVE_TOLERANCE, ObservedElement, registry as observation_registry
+from agent.action_journal import journal
+from agent.evidence import Evidence, EvidenceLedger
+from agent.context_archive import archive
 from local_endpoint import normalize_ollama_host
 from agent.loop_detector import LoopDetector, action_fingerprint, screen_hash
 from agent.offscreen_search import ScrollSearch
@@ -130,6 +135,37 @@ VALID_ACTIONS = {
     "SCROLL_HORIZONTAL", "SCROLL_SEARCH", "ZOOM_CLICK", "TYPE", "KEY", "WAIT", "FINISH",
     "FAIL",
 }
+
+# Actions that move the pointer or send input must still be valid for the view
+# the model reasoned about; read-only/terminal actions are not bound.
+OBSERVATION_BOUND_ACTIONS = {
+    "CLICK", "DOUBLE_CLICK", "DRAG", "TYPE", "KEY",
+    "SCROLL_DOWN", "SCROLL_UP", "SCROLL_HORIZONTAL", "ZOOM_CLICK",
+}
+
+
+def _focused_window_title() -> str:
+    """Active window title for observation preflight; "" when unknown."""
+    try:
+        from tools.window_tools import focused_window_title
+
+        return focused_window_title()
+    except Exception:  # pragma: no cover - platform dependent
+        return ""
+
+
+def _action_target(element_id, coords, text) -> str:
+    """Short human-readable target for the action journal."""
+    if element_id is not None:
+        return f"element {element_id}"
+    if coords:
+        try:
+            return f"coordinates {int(coords[0])},{int(coords[1])}"
+        except (TypeError, ValueError, IndexError):
+            return "coordinates"
+    if text:
+        return f"text {str(text)[:40]!r}"
+    return ""
 
 # Global capture target shared by every ScreenController. None means "follow
 # the monitor containing the focused window" (the default).
@@ -489,23 +525,36 @@ class ScreenController:
         except Exception:  # pragma: no cover - reporting must never block an action
             logger.debug("Cursor overlay event failed", exc_info=True)
 
+    @staticmethod
+    def _note_input() -> None:
+        """Anchor takeover detection after any real input from the agent."""
+        try:
+            from system import user_activity
+
+            user_activity.note_agent_action()
+        except Exception:  # pragma: no cover - detection is best effort
+            logger.debug("User-activity note failed", exc_info=True)
+
     def click(self, x: float, y: float) -> None:
         self._action_cue(x, y)
         px, py = self.norm_to_global(x, y)
         self._cursor_event(px, py)
         pyautogui.click(px, py)
+        self._note_input()
 
     def double_click(self, x: float, y: float) -> None:
         self._action_cue(x, y)
         px, py = self.norm_to_global(x, y)
         self._cursor_event(px, py)
         pyautogui.doubleClick(px, py)
+        self._note_input()
 
     def right_click(self, x: float, y: float) -> None:
         self._action_cue(x, y)
         px, py = self.norm_to_global(x, y)
         self._cursor_event(px, py)
         pyautogui.rightClick(px, py)
+        self._note_input()
 
     def move_and_drag(self, start_x: float, start_y: float, end_x: float, end_y: float) -> None:
         self._action_cue(start_x, start_y)
@@ -515,6 +564,7 @@ class ScreenController:
         self._cursor_event(ex, ey, "drag")
         pyautogui.moveTo(sx, sy)
         pyautogui.dragTo(ex, ey)
+        self._note_input()
 
     def scroll(self, direction: str, amount: int = 3) -> None:
         """Scroll the active pane: down/up vertically, left/right horizontally."""
@@ -526,21 +576,63 @@ class ScreenController:
             key = "right" if direction == "right" else "left"
             for _ in range(max(1, abs(int(amount)))):
                 pyautogui.press(key)
+        self._note_input()
 
     def click_global(self, x: int, y: int) -> None:
         """Click an absolute monitor pixel (used after crop-to-global mapping)."""
         self._action_cue(x, y)
         self._cursor_event(x, y)
         pyautogui.click(x, y)
+        self._note_input()
+
+    def drag_cancellable(
+        self,
+        start_x: float,
+        start_y: float,
+        end_x: float,
+        end_y: float,
+        cancelled=lambda: False,
+        steps: int = 12,
+    ) -> bool:
+        """Drag in steps, always releasing the button even when cancelled.
+
+        Returns True when the whole drag ran, False when it was cancelled
+        midway. The mouse button is released in a finally block, so an abort
+        can never leave the desktop with a held button.
+        """
+        sx, sy = self.norm_to_global(start_x, start_y)
+        ex, ey = self.norm_to_global(end_x, end_y)
+        self._action_cue(start_x, start_y)
+        self._cursor_event(sx, sy, "drag")
+        self._cursor_event(ex, ey, "drag")
+        total = max(1, int(steps))
+        pyautogui.moveTo(sx, sy)
+        pyautogui.mouseDown()
+        try:
+            for index in range(1, total + 1):
+                if cancelled():
+                    logger.info("Drag cancelled after %d/%d steps", index - 1, total)
+                    return False
+                pyautogui.moveTo(
+                    sx + (ex - sx) * index // total,
+                    sy + (ey - sy) * index // total,
+                )
+            return True
+        finally:
+            pyautogui.mouseUp()
+            self._note_input()
 
     def type_text(self, text: str) -> None:
         pyautogui.write(text)
+        self._note_input()
 
     def press_key(self, key: str) -> None:
         pyautogui.press(key)
+        self._note_input()
 
     def hotkey(self, *keys: str) -> None:
         pyautogui.hotkey(*keys)
+        self._note_input()
 
     @staticmethod
     def _downscale(img: np.ndarray, new_w: int, new_h: int) -> np.ndarray:
@@ -593,6 +685,8 @@ class VisionAgent:
         # Bounded working memory of already executed steps, fed into every VLM
         # iteration so a small local model does not repeat successful actions.
         self.ledger = StepLedger()
+        # What supports each completion claim (deterministic or VLM reflection).
+        self.evidence = EvidenceLedger()
         self._recovery_attempts = 0
         self._recovery_hint = ""
         # Last capture detail, exposed for logging and tests.
@@ -819,6 +913,36 @@ class VisionAgent:
         plan: Optional[TaskPlan] = None,
         skip_indices: Optional[list[int]] = None,
     ) -> str:
+        """Run a GUI goal with steering and task metrics around the loop."""
+        from agent.context_governor import get_governor
+
+        if dry_run:
+            return self._run_visual_task(
+                goal, max_steps, dry_run=True, plan=plan, skip_indices=skip_indices
+            )
+        from system import user_activity
+
+        user_activity.reset()  # no stale anchor from a previous task
+        observation_registry.clear()  # observations never outlive their task
+        self._reconcile_last_action()
+        steering.start(goal)
+        self._archive_task = archive.start(goal)
+        get_governor().task.start()
+        try:
+            return self._run_visual_task(goal, max_steps, dry_run, plan, skip_indices)
+        finally:
+            # Always release the queue and stop the clock, even on early return.
+            steering.stop()
+            get_governor().task.finish()
+
+    def _run_visual_task(
+        self,
+        goal: str,
+        max_steps: Optional[int] = None,
+        dry_run: bool = False,
+        plan: Optional[TaskPlan] = None,
+        skip_indices: Optional[list[int]] = None,
+    ) -> str:
         if dry_run:
             preview = self.build_preview(goal)
             self.last_preview = preview
@@ -835,6 +959,7 @@ class VisionAgent:
         steps = max_steps or 0
         self.history = []
         self.ledger = StepLedger()  # fresh working memory for each task
+        self.evidence = EvidenceLedger()  # completion claims start unsupported
         self.abort.reset()  # a fresh task clears any previous abort signal
         self.loop_detector.reset()
         self._recovery_attempts = 0
@@ -859,15 +984,24 @@ class VisionAgent:
         logger.info("Starting visual task: %s | plan: %s (max %d steps)", goal,
                     [s.text for s in self.plan.subgoals], steps)
 
+        from agent.context_governor import get_governor
+
+        timer = get_governor().task
         for step in range(1, steps + 1):
             # --- hard abort check (spoken phrase / UI / failsafe listener) ---
             if self.abort.is_aborted():
                 return f"Automation stopped: {self.abort.reason} (after {step - 1} steps)."
+            timer.mark_step()
 
             # If the plan is complete, finish cleanly.
             if self.plan.all_done:
-                self._speak("All steps are done.")
-                return f"Task finished after {step - 1} step(s)."
+                return self._finish_text(step - 1)
+
+            # Fold instructions spoken while the task was running into the plan
+            # before the next decision.
+            updates = steering.drain()
+            if updates:
+                self._apply_steering(updates)
 
             active = self.plan.current()
             if active is None:
@@ -884,12 +1018,20 @@ class VisionAgent:
                 tool_bus.emit(ServerMessage(type="transcript", text=spoken, role="system"))
                 self.plan.complete_current()
                 self.loop_detector.mark_progress(self.plan.active_index)
+                self.evidence.record(Evidence(
+                    subgoal_index=subgoal_idx, subgoal=active.text, observation_id="",
+                    source="deterministic", detail="app was already open and focused",
+                ))
                 continue
 
             # Launch-only subgoals are handled by the OS resolver, not the VLM.
             if self._launch_app_from_subgoal(active.text):
                 self.plan.complete_current()
                 self.loop_detector.mark_progress(self.plan.active_index)
+                self.evidence.record(Evidence(
+                    subgoal_index=subgoal_idx, subgoal=active.text, observation_id="",
+                    source="deterministic", detail="OS resolved and opened the app",
+                ))
                 continue
 
             # --- app context ---
@@ -910,6 +1052,7 @@ class VisionAgent:
             png_bytes, width, height = self._capture_for_vlm()
             annotated_png = png_bytes
             element_map: dict[int, tuple[float, float]] = {}
+            observed_elements: dict[int, ObservedElement] = {}
             if self._som:
                 try:
                     som_result = self._annotate(png_bytes)
@@ -918,8 +1061,27 @@ class VisionAgent:
                         eid: (el.center_x, el.center_y)
                         for eid, el in som_result.elements.items()
                     }
+                    observed_elements = {
+                        int(eid): ObservedElement(
+                            element_id=int(eid),
+                            label=str(el.label or ""),
+                            role=str(getattr(el, "role", "") or "control"),
+                            box=tuple(getattr(el, "box", (0.0, 0.0, 0.0, 0.0)) or (0.0, 0.0, 0.0, 0.0)),
+                            center_x=float(el.center_x),
+                            center_y=float(el.center_y),
+                        )
+                        for eid, el in som_result.elements.items()
+                    }
                 except Exception:
                     logger.exception("SoM annotation failed; using raw screenshot")
+
+            # Bind this view: every later input action must still match it.
+            observation = observation_registry.register(
+                monitor=dict(getattr(self.controller, "monitor", {}) or {}),
+                png=png_bytes,
+                focused_title=_focused_window_title(),
+                elements=observed_elements,
+            )
 
             b64 = self.controller.to_base64(annotated_png)
             from agent.context_governor import get_governor
@@ -991,11 +1153,39 @@ class VisionAgent:
                 if active:
                     self.plan.complete_current()
                     self.loop_detector.mark_progress(self.plan.active_index)
+                    timer.mark_subgoal()
+                    self.evidence.record(Evidence(
+                        subgoal_index=subgoal_idx, subgoal=active.text,
+                        observation_id=observation.observation_id,
+                        source="deterministic" if self._last_screen_changed else "vlm",
+                        detail=(
+                            "screen changed after the action" if self._last_screen_changed
+                            else "finish claim confirmed on a fresh screen"
+                        ),
+                    ))
                     self._speak(f"Done: {active.text}")
                 if self.plan.all_done:
-                    self._speak("All steps are done.")
-                    return f"Task finished after {step} step(s)."
+                    return self._finish_text(step)
                 continue
+
+            # --- observation-bound preflight: never act on a stale view ---
+            if action in OBSERVATION_BOUND_ACTIONS:
+                fresh, reason = self._preflight_observation(observation, element_id)
+                if not fresh:
+                    spoken = (
+                        f"The screen changed while I was thinking ({reason}), "
+                        f"so I didn't {action.lower().replace('_', ' ')} anything. Looking again."
+                    )
+                    self._speak(spoken)
+                    tool_bus.emit(ServerMessage(type="transcript", text=spoken, role="system"))
+                    self._recovery_hint = (
+                        f"OBSERVATION STALE ({reason}). The screen no longer matches what "
+                        "you saw. Inspect the fresh screenshot and choose a new action."
+                    )
+                    record.result = f"stale-observation: {reason}"
+                    self.history.append(record)
+                    time.sleep(STEP_SETTLE_S)
+                    continue
 
             # A single model failure is transient; try an alternative path
             # before giving up. Only repeated failures abort the task.
@@ -1065,6 +1255,24 @@ class VisionAgent:
                 self.history.append(record)
                 continue
 
+            # A person using the machine takes priority: pause until they stop,
+            # then re-observe instead of acting on the pre-pause decision.
+            takeover = self._yield_to_user()
+            if takeover == "aborted":
+                return f"Automation stopped: {self.abort.reason} (after {step - 1} steps)."
+            if takeover == "paused":
+                time.sleep(STEP_SETTLE_S)
+                continue
+
+            # Write-ahead: record the action before it can change anything.
+            journal_entry = journal.begin(
+                task=goal,
+                step=step,
+                action=action,
+                target=_action_target(element_id, coords, text),
+                observation_id=observation.observation_id,
+            )
+
             # --- execute with failsafe handling ---
             after_png: Optional[bytes] = None
             try:
@@ -1077,16 +1285,27 @@ class VisionAgent:
                         f"The last action ({action}) could not be performed: "
                         "missing target or unsupported action. Try an alternative path."
                     )
+                    journal.settle(journal_entry, "cancelled", "action was not performed")
                     self.history.append(record)
                     time.sleep(STEP_SETTLE_S)
                     continue
                 record.result = "executed"
                 self._fail_streak = 0
+                timer.mark_action()
                 # Verify the action actually changed the UI. A static screen
                 # after a click/shortcut feeds an alternative-path hint next step.
                 if action not in {"WAIT", "FINISH", "FAIL", "DONE"}:
                     after_png = self._verify_post_action(png_bytes, action)
+                # Settle only with evidence; a missing frame stays uncertain.
+                if after_png is not None:
+                    journal.settle(
+                        journal_entry,
+                        "verified" if self._last_screen_changed else "no_change",
+                        self._recovery_hint or record.result,
+                    )
             except Exception as exc:
+                # The action may have partially run: reconcile, never replay.
+                journal.settle(journal_entry, "uncertain", f"{action}: {exc}")
                 # PyAutoGUI FailSafeException (mouse in a corner) aborts everything.
                 if "failsafe" in type(exc).__name__.lower() or "fail-safe" in str(exc).lower():
                     self.abort.abort("failsafe triggered (mouse moved to a screen corner)")
@@ -1118,6 +1337,16 @@ class VisionAgent:
                 if complete:
                     self.plan.complete_current()
                     self.loop_detector.mark_progress(self.plan.active_index)
+                    timer.mark_subgoal()
+                    self.evidence.record(Evidence(
+                        subgoal_index=subgoal_idx, subgoal=active.text if active else goal,
+                        observation_id=observation.observation_id,
+                        source="deterministic" if self._last_screen_changed else "vlm",
+                        detail=(
+                            "screen changed after the action" if self._last_screen_changed
+                            else "confirmed by fresh-screen reflection"
+                        ),
+                    ))
                     self._recovery_attempts = 0
                     self._recovery_hint = ""
                     if active:
@@ -1132,8 +1361,7 @@ class VisionAgent:
                         self.plan.active_index,
                     )
                     if self.plan.all_done:
-                        self._speak("All steps are done.")
-                        return f"Task finished after {step} step(s)."
+                        return self._finish_text(step)
 
             self.ledger.record(
                 step_index=step,
@@ -1143,10 +1371,69 @@ class VisionAgent:
                 screen_changed=getattr(self, "_last_screen_changed", False),
                 result_summary=thought or record.result or "action executed",
             )
+            # Text-only archive so long tasks stay inspectable after the
+            # in-memory window has collapsed older frames.
+            archive.append(
+                {
+                    "step": step,
+                    "subgoal": active.text if active else goal,
+                    "action": action,
+                    "result": record.result,
+                    "observation_id": observation.observation_id,
+                    "screen_changed": bool(getattr(self, "_last_screen_changed", False)),
+                },
+                getattr(self, "_archive_task", ""),
+            )
             self.history.append(record)
             time.sleep(STEP_SETTLE_S)
 
         return f"Reached max steps ({steps}) without FINISH. See {LOGS_DIR} for replay."
+
+    def _preflight_observation(self, observation, element_id=None) -> tuple[bool, str]:
+        """Re-check an observation binding right before an input action.
+
+        The production ScreenController always exposes capture() and monitor,
+        so the check is fail-closed there. A controller without those
+        capabilities (a test double, an embedded controller) cannot be
+        preflighted and is allowed through unchanged.
+        """
+        capture = getattr(self.controller, "capture", None)
+        if capture is None:
+            return True, ""
+        try:
+            current_png, _, _ = capture(max_dim=320)
+        except Exception as exc:  # pragma: no cover - capture dependent
+            logger.debug("Preflight capture failed: %s", exc, exc_info=True)
+            return False, "I can't re-check the screen right now"
+        fresh, reason = observation.compare_screen(current_png)
+        if not fresh:
+            return False, reason
+        fresh, reason = observation.compare_monitor(
+            dict(getattr(self.controller, "monitor", {}) or {})
+        )
+        if not fresh:
+            return False, reason
+        current_title = _focused_window_title()
+        if observation.focused_title and current_title and current_title != observation.focused_title:
+            return False, "the focused window changed"
+        element = observation.element(element_id)
+        if element is not None and element.label:
+            try:
+                from tools.a11y_tree import capture_tree, find_control
+
+                tree = capture_tree()
+                if tree.available and tree.elements:
+                    current = find_control(tree.elements, element.label)
+                    if current is None:
+                        return False, f"{element.label} is no longer on screen"
+                    if (
+                        abs(current.center_x - element.center_x) > ELEMENT_MOVE_TOLERANCE
+                        or abs(current.center_y - element.center_y) > ELEMENT_MOVE_TOLERANCE
+                    ):
+                        return False, f"{element.label} moved"
+            except Exception:  # pragma: no cover - a11y optional
+                logger.debug("Element preflight skipped", exc_info=True)
+        return True, ""
 
     def _verify_post_action(self, before_png: bytes, action: str) -> Optional[bytes]:
         """Compare the screen after an action; return the fresh screenshot.
@@ -1285,6 +1572,98 @@ class VisionAgent:
         except Exception:  # pragma: no cover - VLM/backend dependent
             logger.debug("Zoom grounding failed", exc_info=True)
             return None
+
+    def _apply_steering(self, updates: list[str]) -> None:
+        """Fold mid-task instructions into the plan and the next prompt."""
+        cleaned = [" ".join(str(item).split())[:200] for item in updates if str(item).strip()]
+        if not cleaned:
+            return
+        for update in cleaned:
+            # Keep the current focus and queue the instruction as a follow-up
+            # subgoal; the hint below gives it precedence right now.
+            self.plan.subgoals.append(
+                Subgoal(index=len(self.plan.subgoals), text=update)
+            )
+        self._recovery_hint = (
+            "USER UPDATE (takes precedence over the current subgoal): "
+            + " | ".join(cleaned)
+            + ". Fold it into the next action and do not repeat completed work."
+        )
+        spoken = "Got it. Adjusting."
+        self._speak(spoken)
+        tool_bus.emit(ServerMessage(type="transcript", text=spoken, role="system"))
+
+    def _finish_text(self, step: int) -> str:
+        """Honest completion message, gated on recorded evidence."""
+        missing = [
+            subgoal for position, subgoal in enumerate(self.plan.subgoals)
+            if subgoal.done and not self.evidence.for_subgoal(position)
+        ]
+        if missing:
+            detail = ", ".join(subgoal.text for subgoal in missing[:3])
+            message = (
+                f"I stopped after {step} step(s), but I couldn't verify: {detail}. "
+                "Please check and tell me what to do next."
+            )
+            self._speak(message)
+            return message
+        self._speak("All steps are done.")
+        weak = [
+            subgoal for position, subgoal in enumerate(self.plan.subgoals)
+            if subgoal.done
+            and all(entry.source == "vlm" for entry in self.evidence.for_subgoal(position))
+        ]
+        if weak:
+            return (
+                f"Task finished after {step} step(s), but {len(weak)} step"
+                f"{'s' if len(weak) != 1 else ''} were confirmed only by the screen "
+                "model, so double-check if something looks off."
+            )
+        return f"Task finished after {step} step(s)."
+
+    def _reconcile_last_action(self) -> None:
+        """Tell the user about an action whose outcome was never settled."""
+        try:
+            row = journal.last_unsettled()
+        except Exception:  # pragma: no cover - journal is best effort
+            return
+        if not row:
+            return
+        try:
+            age = time.time() - float(row.get("ts", 0))
+        except (TypeError, ValueError):
+            age = 0.0
+        if age < 30:
+            return  # probably this session; don't interrupt
+        message = journal.describe_unsettled(row)
+        self._speak(message)
+        tool_bus.emit(ServerMessage(type="transcript", text=message, role="system"))
+        journal.reconcile(str(row.get("id", "")))
+
+    def _yield_to_user(self) -> str:
+        """Pause while a person is using the computer.
+
+        Returns "aborted" when the task must stop, "paused" when the person was
+        in control (the caller must re-observe before acting), or "clear".
+        """
+        from system import user_activity
+
+        if not user_activity.user_took_over():
+            return "aborted" if self.abort.is_aborted() else "clear"
+        spoken = "Pausing. You're in control. I'll resume when you stop."
+        self._speak(spoken)
+        tool_bus.emit(ServerMessage(type="transcript", text=spoken, role="system"))
+        deadline = time.monotonic() + 120.0
+        while time.monotonic() < deadline:
+            # abort.wait is a real Event wait, unaffected by patched sleeps.
+            if self.abort.wait(0.5):
+                return "aborted"
+            if not user_activity.user_took_over():
+                resumed = "Resuming."
+                self._speak(resumed)
+                tool_bus.emit(ServerMessage(type="transcript", text=resumed, role="system"))
+                return "paused"
+        return "paused"
 
     def _recover(self, subgoal_idx: int, status, active) -> str:
         """Recovery policy: try an alternative path, then ask the user verbally."""
@@ -1634,12 +2013,29 @@ class VisionAgent:
             if not coords or not drag_to:
                 logger.warning("DRAG requires both coordinates and drag_to")
                 return False
-            self.controller.move_and_drag(coords[0], coords[1], drag_to[0], drag_to[1])
+            if hasattr(self.controller, "drag_cancellable"):
+                # A partial drag is still a real action: the button is always
+                # released and post-action verification settles the outcome.
+                self.controller.drag_cancellable(
+                    coords[0], coords[1], drag_to[0], drag_to[1],
+                    cancelled=self.abort.is_aborted,
+                )
+            else:
+                self.controller.move_and_drag(coords[0], coords[1], drag_to[0], drag_to[1])
         elif action in {"SCROLL_DOWN", "SCROLL_UP", "SCROLL_HORIZONTAL"}:
             direction = action.replace("SCROLL_", "").lower()
             self.controller.scroll(direction, 3)
         elif action == "TYPE" and text:
-            self.controller.type_text(text)
+            # Type in chunks so an abort is honored between them instead of
+            # after the whole passage.
+            typed = False
+            for start in range(0, len(text), 24):
+                if self.abort.is_aborted():
+                    logger.info("Typing cancelled after %d characters", start)
+                    break
+                self.controller.type_text(text[start:start + 24])
+                typed = True
+            return typed
         elif action == "KEY" and text:
             # Skill packs and VLMs emit combos like "shift+a" or "ctrl+z".
             # pyautogui.press() ignores modifiers, so use the controller's

@@ -24,6 +24,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from agent.task_metrics import TaskTimer
+
 DEFAULT_TARGET_STEP_S = 4.0
 DEFAULT_WINDOW = 12
 DEFAULT_KEEP_FULL = 1
@@ -171,6 +173,8 @@ class ContextGovernor:
         )
         self.latency = LatencyTracker()
         self.visual = VisualContextWindow()
+        # Per-task stopwatch: time-to-first-action and actions/minute.
+        self.task = TaskTimer()
         self._lock = threading.Lock()
 
     def observe(self, kind: str, seconds: float) -> None:
@@ -202,6 +206,7 @@ class ContextGovernor:
                 "latency": self.latency.summary(),
                 "samples": self.latency.sample_count(),
                 "visual": self.visual.stats(),
+                "task": self.task.summary(),
             }
 
 

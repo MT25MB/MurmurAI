@@ -56,6 +56,16 @@ export type ServerMessage =
   | { type: "transcript"; text: string; role?: "user" | "assistant" | "system" }
   | { type: "activity"; text: string }
   | { type: "cursor"; x: number; y: number; kind?: string }
+  | {
+      type: "annotation";
+      kind: string;
+      x: number;
+      y: number;
+      w?: number;
+      h?: number;
+      text?: string;
+      color?: string;
+    }
   | { type: "autostart"; enabled: boolean };
 
 export interface MurmurSocket {

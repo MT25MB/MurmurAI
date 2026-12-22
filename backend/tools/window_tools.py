@@ -260,6 +260,29 @@ def list_windows() -> list[WindowInfo]:
     return _linux_platform()
 
 
+def focused_window_title() -> str:
+    """Title of the active window, or "" when the platform can't say.
+
+    Used by observation-binding preflight to detect a focus change between
+    inference and action. Best effort: never raises.
+    """
+    system = platform.system()
+    try:
+        if system == "Windows":
+            import pygetwindow as gw  # type: ignore
+
+            active = gw.getActiveWindow()
+            return (getattr(active, "title", "") or "").strip()
+        if system == "Darwin":
+            return _run([
+                "osascript", "-e",
+                'tell application "System Events" to get name of first process whose frontmost is true',
+            ]).strip()
+        return _run(["xdotool", "getactivewindow", "getwindowname"]).strip()
+    except Exception:  # pragma: no cover - environment dependent
+        return ""
+
+
 # ---------------------------------------------------------------------------
 # Public tools
 # ---------------------------------------------------------------------------

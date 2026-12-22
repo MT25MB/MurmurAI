@@ -50,6 +50,38 @@ def _ready_environment(monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _isolated_action_journal(monkeypatch, tmp_path):
+    """Never read or write the developer's real action journal in tests."""
+    import agent.action_journal as action_journal
+
+    isolated = action_journal.ActionJournal(tmp_path / "action_journal.jsonl")
+    monkeypatch.setattr(action_journal, "journal", isolated)
+    try:
+        import agent.vision_agent as vision_agent
+
+        monkeypatch.setattr(vision_agent, "journal", isolated)
+    except Exception:  # pragma: no cover - optional import graph
+        pass
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _isolated_context_archive(monkeypatch, tmp_path):
+    """Never write session archives into the developer's home in tests."""
+    import agent.context_archive as context_archive
+
+    isolated = context_archive.ContextArchive(tmp_path / "sessions")
+    monkeypatch.setattr(context_archive, "archive", isolated)
+    try:
+        import agent.vision_agent as vision_agent
+
+        monkeypatch.setattr(vision_agent, "archive", isolated)
+    except Exception:  # pragma: no cover - optional import graph
+        pass
+    yield
+
+
 @pytest.fixture
 def noop_confirm():
     """A confirm_callback that approves everything (for execution-path tests)."""
