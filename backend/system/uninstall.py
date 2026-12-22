@@ -29,8 +29,20 @@ CLEAR_FILES = (
     "mcp_servers.json",
     "local_endpoints.json",
     "tool_recipes.json",
+    # Stored secrets, their name index and the local encryption key. The key
+    # and ciphertext must go together or the wipe leaves readable credentials.
+    "secret_names.json",
+    "secrets.enc.json",
+    "secrets.key",
+    # Reversible file-move history can name private paths.
+    "undo_journal.json",
 )
-CLEAR_DIRS = ("logs",)
+CLEAR_DIRS = (
+    "logs",
+    # Task checkpoints (including the action journal) and context archives.
+    "checkpoints",
+    "sessions",
+)
 
 
 def data_root(home: Path | None = None) -> Path:

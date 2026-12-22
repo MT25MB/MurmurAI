@@ -29,6 +29,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
@@ -57,6 +58,10 @@ PIN_TTL_S = 300          # rotate the spoken PIN every 5 minutes
 TOKEN_TTL_S = 3600       # short-lived session token
 MAX_PIN_ATTEMPTS = 5     # rate-limit brute force
 PIN_DIGITS = 6
+# A LAN client could otherwise stream unbounded base64 into memory. Eight MB
+# is roughly four minutes of 16 kHz int16 PCM.
+MAX_AUDIO_BYTES = 8 * 1024 * 1024
+MAX_AUDIO_B64_CHARS = MAX_AUDIO_BYTES * 4 // 3 + 4
 
 # RFC1918 + loopback only. Link-local (169.254.x.x), CGNAT (100.64/10), public
 # addresses, and all non-ULA IPv6 are refused.
@@ -118,6 +123,17 @@ def _get_transcribe_model():
         return _TRANSCRIBE_MODEL
 
 
+def _decode_audio(data: str) -> Optional[bytes]:
+    """Decode a bounded base64 audio frame; None when invalid or too large."""
+    raw = str(data or "")
+    if not raw or len(raw) > MAX_AUDIO_B64_CHARS:
+        return None
+    try:
+        return base64.b64decode(raw, validate=True)
+    except Exception:
+        return None
+
+
 def transcribe_audio(pcm: bytes) -> str:
     """Transcribe 16 kHz int16 PCM locally with faster-whisper (no cloud)."""
     import numpy as np
@@ -145,7 +161,8 @@ class PairingManager:
             self._pin = f"{secrets.randbelow(1_000_000):0{PIN_DIGITS}d}"
             self._pin_expires = time.monotonic() + PIN_TTL_S
             self._attempts = 0
-            self._tokens.clear()  # old sessions die with the PIN
+            # Existing session tokens keep their own TTL: rotating the spoken
+            # PIN is for pairing new devices, not for logging out paired ones.
             return self._pin
 
     def clear(self) -> None:
@@ -353,6 +370,30 @@ def _lan_guard(request=None, websocket=None) -> bool:
     return allowed
 
 
+def _ws_origin_allowed(websocket: WebSocket) -> bool:
+    """Reject cross-origin browser sockets; native clients send no Origin.
+
+    The phone page is served by this same server, so a legitimate browser
+    Origin's host:port equals the request's Host header. Without this check any
+    web page the user visits could open the LAN socket and burn the five PIN
+    attempts (a pairing denial of service).
+    """
+    headers = getattr(websocket, "headers", {}) or {}
+    origin = headers.get("origin") if hasattr(headers, "get") else None
+    if not origin:
+        return True
+    host = str(headers.get("host") or "").strip().lower()
+    try:
+        parts = urlsplit(str(origin))
+    except ValueError:
+        return False
+    return (
+        bool(host)
+        and parts.scheme in ("http", "https")
+        and parts.netloc.lower() == host
+    )
+
+
 @app.get("/remote/status")
 async def remote_status(request: Request):
     if not _lan_guard(request=request):
@@ -403,10 +444,12 @@ async def _handle_command(
         await _send(websocket, {"type": "transcript", "text": reply, "role": "assistant"})
         _speak(reply)
     elif kind == "audio":
-        try:
-            pcm = base64.b64decode(str(message.get("data") or ""), validate=True)
-        except Exception:
-            await _send(websocket, {"type": "error", "detail": "Invalid audio data."})
+        pcm = _decode_audio(str(message.get("data") or ""))
+        if pcm is None:
+            await _send(
+                websocket,
+                {"type": "error", "detail": "Invalid or oversized audio data."},
+            )
             return
         text = await asyncio.to_thread(transcribe_audio, pcm)
         if not text:
@@ -455,6 +498,9 @@ async def _handle_command(
 @app.websocket("/remote/ws")
 async def remote_ws(websocket: WebSocket):
     peer = _peer_host(websocket)
+    if not _ws_origin_allowed(websocket):
+        await websocket.close(code=1008, reason="Origin not allowed")
+        return
     if not _lan_guard(websocket=websocket):
         await websocket.close(code=1008, reason="LAN only")
         return
