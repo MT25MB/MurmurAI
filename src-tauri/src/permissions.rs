@@ -156,8 +156,12 @@ mod tests {
             PermissionState::Unknown,
             PermissionState::Unknown,
         );
-        assert!(report.recovery.is_empty());
+        // A failed probe must report `unknown` with an honest "could not check"
+        // hint — never claim the permission is denied or silently say all is well.
         assert_eq!(report.microphone, PermissionState::Unknown);
-        assert_eq!(report.summary, "No permission problems detected.");
+        assert_eq!(report.recovery.len(), 1);
+        assert!(report.recovery[0].contains("Could not check"));
+        assert!(report.summary.contains("Could not check"));
+        assert!(!report.summary.contains("denied"));
     }
 }
