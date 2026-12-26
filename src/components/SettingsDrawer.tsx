@@ -10,10 +10,13 @@ import {
   fetchProviders,
   registerProvider,
   removeProvider,
+  fetchProviderPresets,
+  registerProviderFromPreset,
   type Settings,
   type ModelOptions,
   type ModelOption,
   type Provider,
+  type ProviderPreset,
 } from "../lib/settings";
 import { setAutostartEnabled } from "../lib/autostart";
 import {
@@ -40,6 +43,10 @@ export default function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
   const [providerForm, setProviderForm] = useState({
     name: "", base_url: "", model: "", cloud: false, api_key: "",
   });
+  const [presets, setPresets] = useState<ProviderPreset[]>([]);
+  const [presetSelected, setPresetSelected] = useState<ProviderPreset | null>(null);
+  const [presetApiKey, setPresetApiKey] = useState("");
+  const [presetBusy, setPresetBusy] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateMessage, setUpdateMessage] = useState("");
@@ -57,6 +64,9 @@ export default function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
     fetchProviders()
       .then((list) => { if (!cancelled) setProviders(list); })
       .catch(() => { if (!cancelled) setProviders([]); });
+    fetchProviderPresets()
+      .then((list) => { if (!cancelled) setPresets(list); })
+      .catch(() => { if (!cancelled) setPresets([]); });
     return () => { cancelled = true; };
   }, [open]);
 
@@ -268,6 +278,33 @@ export default function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
       );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not save provider.");
+    }
+  };
+
+  const registerFromPreset = async () => {
+    if (!presetSelected) return;
+    setPresetBusy(true);
+    setStatus(`Registering ${presetSelected.label}…`);
+    try {
+      const result = await registerProviderFromPreset({
+        preset: presetSelected.name,
+        api_key: presetApiKey,
+      });
+      if (!result.ok) {
+        setStatus(result.error || "Could not register provider.");
+        return;
+      }
+      setProviders(await fetchProviders());
+      await change({ provider: presetSelected.name });
+      setPresetSelected(null);
+      setPresetApiKey("");
+      setStatus(
+        `${presetSelected.label} registered. Your prompts and files will be sent to it when selected.`,
+      );
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not register provider.");
+    } finally {
+      setPresetBusy(false);
     }
   };
 
@@ -790,6 +827,62 @@ export default function SettingsDrawer({ open, onClose }: SettingsDrawerProps) {
                   Save provider
                 </button>
               </div>
+              {presets.length > 0 && (
+                <div className="mt-4 rounded-md border border-border bg-surface/40 p-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-ink mb-2">
+                    Quick-add cloud providers
+                  </p>
+                  <p className="text-[11px] leading-snug text-muted mb-2">
+                    Select a provider and enter your API key. The key is stored in your
+                    local keyring, never in settings. Cloud providers send your prompts
+                    and files off this PC; nothing is sent unless you select that provider.
+                  </p>
+                  <div className="grid gap-2">
+                    <label className="text-[11px] font-medium text-ink">
+                      Provider
+                      <select
+                        value={presetSelected?.name ?? ""}
+                        onChange={(e) => {
+                          const selected = presets.find((p) => p.name === e.target.value);
+                          setPresetSelected(selected ?? null);
+                        }}
+                        className="mt-1 w-full rounded-md border border-border bg-surface px-2 py-1 text-xs text-ink"
+                      >
+                        <option value="">Choose a provider…</option>
+                        {presets.map((p) => (
+                          <option key={p.name} value={p.name}>
+                            {p.label} ({p.cloud ? "cloud" : "local"})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {presetSelected && presetSelected.cloud && (
+                      <label className="text-[11px] font-medium text-ink">
+                        API key for {presetSelected.label}
+                        <input
+                          type="password"
+                          aria-label={`API key for ${presetSelected.label}`}
+                          value={presetApiKey}
+                          onChange={(e) => setPresetApiKey(e.target.value)}
+                          placeholder="sk-…"
+                          className="mt-1 w-full rounded-md border border-border bg-surface px-2 py-1 text-xs text-ink"
+                        />
+                      </label>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!presetSelected || !presetApiKey || presetBusy}
+                      onClick={() => void registerFromPreset()}
+                      className="rounded-md bg-blue-fill px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40"
+                    >
+                      {presetBusy ? "Registering…" : "Register provider"}
+                    </button>
+                    {presetSelected && (
+                      <p className="text-[10px] text-muted">{presetSelected.hint}</p>
+                    )}
+                  </div>
+                </div>
+              )}
             </fieldset>
 
             <fieldset className="space-y-3">

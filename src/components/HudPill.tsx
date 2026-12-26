@@ -7,6 +7,7 @@ import { setAutostartEnabled } from "../lib/autostart";
 import { closeHud, minimizeHud, setHudSize } from "../lib/windowControls";
 import TranscriptStream, { useTranscriptTurns } from "./TranscriptStream";
 import { Waveform } from "./Waveform";
+import StreamView from "./StreamView";
 import logoUrl from "../assets/logo-blue.png";
 
 type Phase = "IDLE" | "LISTENING" | "THINKING" | "SPEAKING" | "CONFIRMATION_REQUIRED" | "SLEEPING";
@@ -70,6 +71,9 @@ export default function HudPill({ onOpenSettings = () => {} }: HudPillProps) {
     notes: string;
     text: string;
   } | null>(null);
+  const [streaming, setStreaming] = useState(false);
+  const [streamFps, setStreamFps] = useState(4);
+  const [streamMaxDim, setStreamMaxDim] = useState(720);
   const amplitudeRef = useRef(0);
   const panelRef = useRef<HTMLElement>(null);
   const approveRef = useRef<HTMLButtonElement>(null);
@@ -165,6 +169,11 @@ export default function HudPill({ onOpenSettings = () => {} }: HudPillProps) {
     if (lastMessage.type === "update_install") {
       setUpdate(null);
       setTranscript(lastMessage.text);
+    }
+    if (lastMessage.type === "stream_status") {
+      setStreaming(!!lastMessage.enabled);
+      setStreamFps(lastMessage.target_fps ?? 4);
+      setStreamMaxDim(lastMessage.max_dim ?? 720);
     }
     if (lastMessage.type === "error") setWorking(false);
   }, [lastMessage]);
@@ -463,6 +472,26 @@ export default function HudPill({ onOpenSettings = () => {} }: HudPillProps) {
         </button>
         <button
           type="button"
+          onClick={() => {
+            if (streaming) send({ type: "stream_stop" });
+            else send({ type: "stream_start", target_fps: streamFps, max_dim: streamMaxDim });
+          }}
+          className={`app-region-no-drag flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+            streaming
+              ? "border-red/40 bg-red-fill/20 hover:bg-red-fill/30"
+              : "border-border bg-surface hover:border-blue"
+          }`}
+          aria-pressed={streaming}
+          aria-label={streaming ? "Stop screen streaming" : "Start screen streaming"}
+          title={streaming ? "Stop streaming" : "Start streaming"}
+        >
+          <svg viewBox="0 0 20 20" className={`h-3.5 w-3.5 shrink-0 fill-current ${streaming ? "text-red" : "text-ink"}`} aria-hidden="true">
+            <path d="M6 4v12l6-6zM14 4v12l-6-6z" />
+          </svg>
+          {streaming ? "Streaming" : "Stream"}
+        </button>
+        <button
+          type="button"
           className="app-region-no-drag flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-ink transition-colors hover:border-blue"
           onClick={toggleMute}
           aria-pressed={muted}
@@ -738,6 +767,8 @@ export default function HudPill({ onOpenSettings = () => {} }: HudPillProps) {
           <div className="h-full progress-indeterminate" />
         </div>
       )}
+
+      <StreamView />
     </section>
   );
 }

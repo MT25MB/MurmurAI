@@ -25,6 +25,7 @@ class ClientMessage(BaseModel):
         "guidance_response", "abort_automation", "set_listening_mode",
         "update_available", "update_confirm", "update_status", "permission_status", "be_quiet",
         "set_muted", "describe_screen", "run_diagnostics", "cue",
+        "stream_start", "stream_stop", "stream_config",
     ]
     text: str | None = None
     muted: bool | None = None
@@ -64,6 +65,8 @@ class ServerMessage(BaseModel):
         "cursor",
         "annotation",
         "autostart",
+        "stream_frame",
+        "stream_status",
     ]
     ts: float | None = None
     status: str | None = None
@@ -87,6 +90,14 @@ class ServerMessage(BaseModel):
     w: int | None = None         # annotation box width (physical px)
     h: int | None = None         # annotation box height (physical px)
     color: str | None = None     # annotation color token: blue | red
+    # Stream frame fields
+    stream_enabled: bool | None = None  # stream_status: whether streaming is active
+    target_fps: int | None = None       # stream_status: requested FPS
+    max_dim: int | None = None          # stream_status: capture cap
+    data: str | None = None             # stream_frame: base64 JPEG payload
+    width: int | None = None            # stream_frame: capture width
+    height: int | None = None           # stream_frame: capture height
+    ts: float | None = None
 
     def to_json(self) -> str:
         return self.model_dump_json(exclude_none=True)

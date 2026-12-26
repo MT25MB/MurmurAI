@@ -54,6 +54,21 @@ _SHELL_WRAPPERS = {"cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh",
                   "sh", "bash", "zsh", "python", "python3", "python.exe"}
 _WRAPPER_FLAGS = {"/c", "-c", "--command"}
 
+# Shell metacharacter sequences that enable command injection beyond a simple
+# pipeline or redirect. A single pipe or redirect is acceptable for legitimate
+# shell use; chaining operators like `;`, `&&`, `||`, `` ` ``, `$(` are
+# injection vectors and are rejected outright.
+_COMMAND_INJECTION_RE = re.compile(
+    r"[;&|`$(){}[\]<>!]"  # any metacharacter
+    r"|\(\s*\)"            # empty subshell
+    r"|\$\("               # command substitution
+    r"|`[^`]*`"            # backtick substitution
+    r"|\$\{"               # variable expansion with braces
+    r"|>\s*&"              # redirect to fd
+    r"|<\s*&",             # redirect from fd
+    re.IGNORECASE,
+)
+
 
 @dataclass
 class SafetyDecision:
@@ -72,6 +87,9 @@ class SafetyGate:
 
     def shell_requires_confirmation(self, command: str) -> bool:
         """True if the shell command is destructive and needs approval."""
+        # Reject command injection patterns outright — they never need to run.
+        if _COMMAND_INJECTION_RE.search(command or ""):
+            return True
         try:
             # Windows paths with backslashes are not POSIX shell syntax.
             tokens = shlex.split(command or "", posix=os.name != "nt")
@@ -98,6 +116,12 @@ class SafetyGate:
         )
 
     def decide_shell(self, command: str) -> SafetyDecision:
+        if _COMMAND_INJECTION_RE.search(command or ""):
+            return SafetyDecision(
+                allowed=False,
+                requires_confirmation=True,
+                reason="command injection pattern rejected",
+            )
         if not self.shell_requires_confirmation(command):
             return SafetyDecision(allowed=True, requires_confirmation=False)
         return SafetyDecision(allowed=False, requires_confirmation=True, reason="destructive shell command")

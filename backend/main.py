@@ -40,6 +40,7 @@ from audio.speaker_provider import set_speaker as register_speaker
 from agent.abort import abort_controller, is_abort_phrase
 from tools.safety import SafetyGate
 from tools.event_bus import tool_bus
+from agent.stream_loop import streamer
 from tools import text_edit_tools
 import setup as setup_module
 
@@ -482,6 +483,35 @@ async def remove_provider_endpoint(request: Request) -> JSONResponse:
     return JSONResponse({"ok": remove_provider(name)})
 
 
+@app.get("/provider-presets")
+async def provider_presets_endpoint() -> JSONResponse:
+    """List preset provider templates (Anthropic, OpenAI, Gemini, etc.)."""
+    from agent.local_providers import list_provider_presets
+
+    return JSONResponse({"presets": list_provider_presets()})
+
+
+@app.post("/providers/register-from-preset")
+async def register_from_preset_endpoint(request: Request) -> JSONResponse:
+    """Register a provider from a preset template with a user-supplied API key."""
+    from agent.local_providers import register_from_preset
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    preset_name = str((body or {}).get("preset", ""))
+    api_key = str((body or {}).get("api_key", ""))
+    if not preset_name:
+        return JSONResponse({"ok": False, "error": "Missing preset name."}, status_code=400)
+    if not api_key:
+        return JSONResponse({"ok": False, "error": "API key is required for cloud providers."}, status_code=400)
+    result = register_from_preset(preset_name, api_key)
+    if not result.get("ok", True):
+        return JSONResponse(result, status_code=400)
+    return JSONResponse(result)
+
+
 @app.get("/model-options")
 async def model_options_endpoint() -> JSONResponse:
     """Current vs optional models, annotated with hardware availability."""
@@ -838,6 +868,30 @@ async def ws(websocket: WebSocket):
                 # Streaming audio from the HUD (optional path).
                 logger.debug("Received audio chunk (%s bytes)", len(msg.data or ""))
 
+            elif msg.type == "stream_start":
+                reply = streamer.start(
+                    target_fps=msg.target_fps or 4,
+                    max_dim=msg.max_dim or 720,
+                )
+                await send(ServerMessage(type="stream_status", **streamer.status()))
+                await _announce_local(session, send, reply)
+
+            elif msg.type == "stream_stop":
+                reply = streamer.stop()
+                await send(ServerMessage(type="stream_status", **streamer.status()))
+                await _announce_local(session, send, reply)
+
+            elif msg.type == "stream_config":
+                if streamer.is_streaming():
+                    await send(ServerMessage(type="error", detail="Stop streaming before changing config."))
+                else:
+                    if msg.target_fps is not None:
+                        streamer.config.target_fps = max(1, min(30, int(msg.target_fps)))
+                    if msg.max_dim is not None:
+                        streamer.config.max_dim = max(320, min(4096, int(msg.max_dim)))
+                    await send(ServerMessage(type="stream_status", **streamer.status()))
+                    await _announce_local(session, send, f"Stream configured: {streamer.config.target_fps} fps, max {streamer.config.max_dim} px.")
+
     except WebSocketDisconnect:
         logger.info("HUD disconnected (session %s)", id(websocket))
     finally:
@@ -1073,6 +1127,17 @@ async def _try_mid_job_intent(session: SessionState, send, text: str) -> bool:
         session.add_turn("assistant", reply)
         await _speak_and_return(session, send, reply)
         return True
+    if intent == "steering":
+        # Barge-in: fold the utterance into the running plan so the vision
+        # loop can adjust on its next step instead of restarting.
+        from agent.steering import steering
+
+        if steering.is_active() and steering.push(text):
+            reply = f"Got it. Adjusting: {' '.join((text or '').split())[:140]}"
+            session.add_turn("assistant", reply)
+            await _speak_and_return(session, send, reply)
+            return True
+        # No active task to steer; fall through to normal handling.
     if intent == "chat":
         from agent.steering import steering
 

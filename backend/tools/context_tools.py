@@ -3,6 +3,13 @@
 Everything is local: pyperclip (or a small native fallback) for the clipboard and
 plain filesystem stats for recent files. A tiny per-session context store lets
 phrases like "this", "it" and "what's copied" resolve to something concrete.
+
+Cross-app state chaining:
+- Tracks the last opened/modified/created file across app switches so "that file"
+  resolves regardless of which app is foreground.
+- Tracks clipboard history so "copy that result" works across assistant turns.
+- Tracks the last active app so cross-app workflows ("open Slack, send a message
+  about what I just copied") chain naturally.
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ DIRECTORY_PRESETS = {
 KNOWN_APPS = (
     "blender", "daVinci resolve", "davinci resolve", "chrome", "firefox",
     "vs code", "notepad", "excel", "word", "photoshop", "figma",
+    "slack", "calendar", "outlook", "teams", "zoom",
 )
 
 FILE_EXT_RE = re.compile(
@@ -122,26 +130,6 @@ def _clipboard_write(text: str) -> bool:
     return False
 
 
-def read_clipboard() -> str:
-    """Return the current clipboard text, or a clear spoken message if empty."""
-    text = _clipboard_read().strip()
-    if not text:
-        return "Your clipboard is empty or unavailable."
-    _store("clipboard", text)
-    return text
-
-
-def write_clipboard(text: str) -> str:
-    """Copy text to the clipboard and confirm success in plain language."""
-    value = str(text or "")
-    if not value.strip():
-        return "There's nothing to copy."
-    if _clipboard_write(value):
-        _store("clipboard", value)
-        return f"Copied to clipboard. {_summary(value)}"
-    return "I couldn't access the clipboard on this machine."
-
-
 # ---------------------------------------------------------------------------
 # Session context
 # ---------------------------------------------------------------------------
@@ -170,7 +158,7 @@ def record_context(text: str, session: Any | None = None) -> None:
         if re.search(rf"\b{re.escape(app)}\b", value, re.IGNORECASE):
             _store("last_app", app, session)
             break
-    if CLIPBOARD_RE.search(value):
+    if CLIPBOARD_RE.search(text):
         clip = _clipboard_read().strip()
         if clip:
             _store("clipboard", clip, session)
@@ -188,6 +176,78 @@ def resolve_reference(text: str, session: Any | None = None) -> Optional[str]:
         return f"the last file you mentioned: {last_file}"
     clip = str(_recall("clipboard", session) or "").strip()
     return clip or None
+
+
+def record_file_event(operation: str, path: str, session: Any | None = None) -> None:
+    """Record that a file was opened/modified/created so cross-app 'that file' works.
+
+    operation: "opened" | "modified" | "created" | "deleted"
+    """
+    if not path:
+        return
+    try:
+        p = Path(path)
+        name = p.name if p.exists() else Path(path).name
+    except Exception:
+        name = Path(path).name
+    _store("last_file", name, session)
+    _store("last_file_path", str(path), session)
+    _store("last_file_operation", operation, session)
+    _store("last_file_time", time.time(), session)
+
+    # Keep a short bounded history of touched files.
+    history = _recall("file_history", session) or []
+    if not isinstance(history, list):
+        history = []
+    entry = {"name": name, "path": str(path), "operation": operation, "time": time.time()}
+    # Avoid duplicate consecutive entries for the same file+operation.
+    if history and history[-1].get("name") == name and history[-1].get("operation") == operation:
+        history[-1] = entry
+    else:
+        history.append(entry)
+    history = history[-20:]
+    _store("file_history", history, session)
+
+
+def record_app_focus(app_name: str, session: Any | None = None) -> None:
+    """Remember which app the user is currently working in."""
+    _store("last_app", app_name, session)
+    _store("last_app_time", time.time(), session)
+
+
+def get_cross_app_context(session: Any | None = None) -> dict[str, Any]:
+    """Return a compact snapshot of cross-app context for the VLM prompt.
+
+    Includes last file, last app, clipboard presence, and recent file history.
+    """
+    return {
+        "last_file": _recall("last_file", session),
+        "last_file_path": _recall("last_file_path", session),
+        "last_file_operation": _recall("last_file_operation", session),
+        "last_app": _recall("last_app", session),
+        "clipboard_has_text": bool(_recall("clipboard", session) or _clipboard_read().strip()),
+        "file_history": _recall("file_history", session) or [],
+    }
+
+
+def read_clipboard() -> str:
+    """Return the current clipboard text, or a clear spoken message if empty."""
+    text = _clipboard_read().strip()
+    if not text:
+        return "Your clipboard is empty or unavailable."
+    _store("clipboard", text)
+    return text
+
+
+def write_clipboard(text: str) -> str:
+    """Copy text to the clipboard and confirm success in plain language."""
+    value = str(text or "")
+    if not value.strip():
+        return "There's nothing to copy."
+    if _clipboard_write(value):
+        _store("clipboard", value)
+        return f"Copied to clipboard. {_summary(value)}"
+    return "I couldn't access the clipboard on this machine."
 
 
 # ---------------------------------------------------------------------------
@@ -407,8 +467,7 @@ CONTEXT_TOOLS = [
                 "type": "object",
                 "properties": {
                     "directory": {
-                        "type": "string",
-                        "description": "Preset (downloads/desktop/documents) or a local path.",
+                        "type": "string", "description": "Preset (downloads/desktop/documents) or a local path.",
                     },
                     "limit": {"type": "integer", "description": "How many files to list."},
                 },

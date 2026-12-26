@@ -108,6 +108,35 @@ export async function removeProvider(name: string): Promise<void> {
   });
 }
 
+export interface ProviderPreset {
+  name: string;
+  label: string;
+  base_url: string;
+  model: string;
+  cloud: boolean;
+  hint: string;
+}
+
+export async function fetchProviderPresets(): Promise<ProviderPreset[]> {
+  const res = await fetch(`${API_BASE}/provider-presets`);
+  if (!res.ok) throw new Error(`Provider presets request failed: ${res.status}`);
+  const data = await res.json();
+  return Array.isArray(data?.presets) ? (data.presets as ProviderPreset[]) : [];
+}
+
+export async function registerProviderFromPreset(input: {
+  preset: string;
+  api_key: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(`${API_BASE}/providers/register-from-preset`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const data = await res.json();
+  return res.ok ? { ok: true } : { ok: false, error: String(data.error || "Could not register provider") };
+}
+
 export interface Diagnostics {
   checks: Record<string, unknown>;
   issues: string[];

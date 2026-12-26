@@ -38,6 +38,29 @@ MAX_WALK_DEPTH = 6
 MAX_SCAN_ENTRIES = 20000
 SPOKEN_SUMMARY_CHARS = 1600
 
+# Allowed filesystem roots for path-based operations. Paths outside these
+# roots are rejected to prevent path traversal and escape from the user's
+# personal data directories.
+_ALLOWED_ROOTS = [
+    Path.home(),
+    Path.home() / "Downloads",
+    Path.home() / "Desktop",
+    Path.home() / "Documents",
+    Path.home() / "Pictures",
+]
+
+
+def _is_allowed_path(path: Path) -> bool:
+    """Return True only when the resolved path is under an allowed root."""
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):
+        return False
+    return any(
+        resolved == root or root in resolved.parents
+        for root in _ALLOWED_ROOTS
+    )
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -88,7 +111,12 @@ def resolve_location(location: str = "home") -> Path:
     key = (location or "home").strip().lower()
     if key in LOCATION_PRESETS:
         return LOCATION_PRESETS[key]
-    return Path(os.path.expanduser(location or "~"))
+    path = Path(os.path.expanduser(location or "~"))
+    # Only enforce allowed-root confinement when the path exists; a
+    # non-existent path should still be reported as "not found" by callers.
+    if path.exists() and not _is_allowed_path(path):
+        return Path.home()
+    return path
 
 
 @dataclass
@@ -207,7 +235,6 @@ def find_files(
     matches = _native_search(root, query, extension, count)
     if not matches:
         matches = _walk_search(root, query, extension, count)
-
     if not matches:
         summary = f"I didn't find any files matching {query or extension or 'that'} in {location}."
     else:
@@ -294,6 +321,8 @@ def _sections(text: str) -> list[tuple[str, str]]:
 def read_document_aloud(file_path: str, section_or_query: Optional[str] = None) -> str:
     """Read a local document aloud, optionally only a matching section."""
     path = Path(os.path.expanduser(file_path or ""))
+    if not _is_allowed_path(path):
+        return f"I can't read files outside your personal folders."
     if not path.is_file():
         return f"I couldn't find the file {file_path}."
     if path.suffix.lower() not in {".txt", ".md", ".markdown", ".pdf", ".docx"}:
@@ -335,10 +364,15 @@ def _expand_sources(patterns: Any) -> list[Path]:
     sources: list[Path] = []
     for pattern in patterns or []:
         text = os.path.expanduser(str(pattern))
+        path = Path(text)
+        if not _is_allowed_path(path):
+            continue
         if any(char in text for char in "*?["):
-            sources.extend(Path(p) for p in glob.glob(text, recursive=False))
+            for match in glob.glob(text, recursive=False):
+                match_path = Path(match)
+                if _is_allowed_path(match_path):
+                    sources.append(match_path)
         else:
-            path = Path(text)
             if path.exists():
                 sources.append(path)
     return sources
@@ -356,6 +390,8 @@ def organize_files(
     if not sources:
         return "I couldn't find any files matching those paths."
     destination = Path(os.path.expanduser(destination_folder or ""))
+    if not _is_allowed_path(destination):
+        return f"I can't organize files to {destination_folder} — outside your personal folders."
 
     if action == "rename" and len(sources) == 1 and destination.suffix:
         targets = [destination]

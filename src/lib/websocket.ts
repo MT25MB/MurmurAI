@@ -25,7 +25,10 @@ export type ClientMessage =
   | { type: "be_quiet" }
   | { type: "cue"; text: string }
   | { type: "describe_screen"; focus?: string }
-  | { type: "run_diagnostics" };
+  | { type: "run_diagnostics" }
+  | { type: "stream_start"; enabled?: boolean; target_fps?: number; max_dim?: number }
+  | { type: "stream_stop" }
+  | { type: "stream_config"; target_fps?: number; max_dim?: number };
 
 /** Messages the backend may send to the HUD. */
 export type ServerMessage =
@@ -74,7 +77,9 @@ export type ServerMessage =
       text?: string;
       color?: string;
     }
-  | { type: "autostart"; enabled: boolean };
+  | { type: "autostart"; enabled: boolean }
+  | { type: "stream_frame"; data: string; width: number; height: number; ts: number }
+  | { type: "stream_status"; enabled: boolean; target_fps: number; max_dim: number };
 
 export interface MurmurSocket {
   status: ConnectionStatus;

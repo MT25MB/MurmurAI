@@ -536,6 +536,26 @@ def handle_voice_command(text: str) -> Optional[str]:
     if re.search(r"show (current )?settings|read me (my )?settings", value):
         return _voice_reply(settings_summary())
 
+    # ---- Model provider management (voice) ----
+    if re.search(r"\b(?:list|show)\s+(?:my\s+)?(?:configured\s+)?providers\b"
+                 r"|\bwhat providers\b"
+                 r"|\bwhich providers are (?:configured|set)\b", value):
+        return _voice_reply(list_providers_spoken())
+
+    if re.search(r"\b(?:switch|change|set|use)\s+(?:to\s+)?(?:the\s+)?(?:provider|model provider)\s+(?:to\s+)?([\w.:-]+)", value):
+        provider_name = re.search(r"\b(?:switch|change|set|use)\s+(?:to\s+)?(?:the\s+)?(?:provider|model provider)\s+(?:to\s+)?([\w.:-]+)", value)
+        name = provider_name.group(1) if provider_name else ""
+        return _voice_reply(select_provider(name))
+
+    if re.search(r"\b(?:remove|delete|forget)\s+(?:my\s+)?(?:provider|model provider)\s+(?:named\s+)?([\w.:-]+)", value):
+        provider_name = re.search(r"\b(?:remove|delete|forget)\s+(?:my\s+)?(?:provider|model provider)\s+(?:named\s+)?([\w.:-]+)", value)
+        name = provider_name.group(1) if provider_name else ""
+        return _voice_reply(remove_provider_voice(name))
+
+    if re.search(r"\b(?:list|show)\s+(?:available\s+)?(?:cloud\s+)?provider\s+presets\b"
+                 r"|\bwhat\s+cloud\s+providers\s+can\s+i\s+add\b", value):
+        return _voice_reply(list_provider_presets_spoken())
+
     return None
 
 
@@ -548,6 +568,62 @@ def settings_summary() -> str:
         f"listening {s['listening_mode']}, "
         f"microphone threshold {s['mic_threshold']}."
     )
+
+
+# ---------------------------------------------------------------------------
+# Model provider voice helpers
+# ---------------------------------------------------------------------------
+
+def list_providers_spoken() -> str:
+    """Spoken summary of registered providers (names and cloud/local only)."""
+    from agent.local_providers import list_providers
+
+    plist = list_providers()
+    if not plist:
+        return "No extra providers are registered. Ollama on this machine is the default."
+    names = ", ".join(f"{p['name']} ({'cloud' if p['cloud'] else 'local'})" for p in plist)
+    current = load_settings().get("provider") or "local Ollama"
+    return f"Registered providers: {names}. Currently using: {current}."
+
+
+def select_provider(name: str) -> str:
+    """Switch the active model provider by name."""
+    from agent.local_providers import load_endpoints
+
+    name = (name or "").strip()
+    if not name:
+        return "Tell me which provider to switch to."
+    endpoint = load_endpoints().get(name)
+    if endpoint is None:
+        return f"Provider '{name}' is not registered. Say 'list providers' to see what's available."
+    update_settings({"provider": name})
+    kind = "cloud" if endpoint.cloud else "local"
+    return f"Using {kind} provider '{name}' ({endpoint.model})."
+
+
+def remove_provider_voice(name: str) -> str:
+    """Remove a registered provider by name."""
+    from agent.local_providers import remove_provider
+
+    name = (name or "").strip()
+    if not name:
+        return "Tell me which provider to remove."
+    current = load_settings().get("provider") or ""
+    if current == name:
+        update_settings({"provider": ""})
+    remove_provider(name)
+    return f"Provider '{name}' removed."
+
+
+def list_provider_presets_spoken() -> str:
+    """Spoken list of available cloud provider presets."""
+    from agent.local_providers import list_provider_presets
+
+    plist = list_provider_presets()
+    if not plist:
+        return "No provider presets are available."
+    names = ", ".join(f"{p['label']} ({'cloud' if p['cloud'] else 'local'})" for p in plist)
+    return f"Available provider presets: {names}. Register one in Settings with your API key."
 
 
 # ---------------------------------------------------------------------------

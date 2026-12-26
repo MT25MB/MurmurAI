@@ -718,6 +718,9 @@ def run_terminal_command(command: str, safety: SafetyGate) -> str:
     """Run a shell command with confirmation gates for destructive actions."""
     if not command or not command.strip():
         return "No command provided."
+    from tools.safety import _COMMAND_INJECTION_RE
+    if _COMMAND_INJECTION_RE.search(command):
+        return "Command rejected: contains shell injection metacharacters."
     decision = safety.decide_shell(command)
     if decision.requires_confirmation:
         description = f"Run shell command: {command}"
