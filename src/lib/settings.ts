@@ -117,6 +117,34 @@ export interface ProviderPreset {
   hint: string;
 }
 
+export interface SkillPreset {
+  name: string;
+  label: string;
+  hint: string;
+}
+
+export const SKILL_PRESETS: SkillPreset[] = [
+  // Murmurai skills (voice agent tooling)
+  { name: "murmurai-cpu-optimize", label: "MurmurAI CPU Optimization", hint: "CPU-only optimization for MurmurAI on hardware with 0 VRAM" },
+  { name: "murmurai-kokoro-tts", label: "MurmurAI Kokoro TTS", hint: "Kokoro v1.0 text-to-speech model configuration, voice management, and audio generation" },
+  { name: "murmurai-voice", label: "MurmurAI Voice Development", hint: "TTS/voice companion development for MurmurAI (Kokoro v1.0 + Whisper, CPU backend)" },
+  { name: "murmurai-whisper-stt", label: "MurmurAI Whisper STT", hint: "Whisper speech-to-text setup, model management, and transcription workflow" },
+  // Weightless skills (LLM distillation pipeline)
+  { name: "weightless-code-review", label: "Weightless Code Review", hint: "Automatic code review for Weightless Python ML pipeline code using the opencode-review plugin" },
+  { name: "weightless-distillation", label: "Weightless Distillation Pipeline", hint: "End-to-end LLM distillation pipeline workflow for Weightless (generate → filter → train → export → benchmark)" },
+  { name: "weightless-ml", label: "Weightless ML Development", hint: "Python LLM distillation pipeline development for Weightless (pydantic, PyYAML, Ollama, GGUF quantization)" },
+  { name: "weightless-ollama-teacher", label: "Weightless Ollama Teacher", hint: "Ollama teacher model integration for Weightless distillation pipeline" },
+  { name: "weightless-quantization", label: "Weightless Quantization & Export", hint: "GGUF quantization, model export, and artifact management for Weightless student models" },
+  // Core dev / UI skills
+  { name: "baseline-ui", label: "Baseline UI", hint: "Quickly deslop UI code by fixing spacing, hierarchy, typography, and small layout issues" },
+  { name: "better-accessibility", label: "Better Accessibility", hint: "Reviews and fixes keyboard and focus behavior, ARIA, accessible names, forms, screen-reader announcements, motion and zoom against WCAG 2.2" },
+  { name: "web-design-guidelines", label: "Web Design Guidelines", hint: "Review files for compliance with Web Interface Guidelines" },
+];
+
+export async function fetchSkillPresets(): Promise<SkillPreset[]> {
+  return SKILL_PRESETS;
+}
+
 export async function fetchProviderPresets(): Promise<ProviderPreset[]> {
   const res = await fetch(`${API_BASE}/provider-presets`);
   if (!res.ok) throw new Error(`Provider presets request failed: ${res.status}`);

@@ -119,6 +119,7 @@ class ServerConfig:
     allowlist: set[str] = field(default_factory=set)
     tool_modes: dict[str, str] = field(default_factory=dict)
     enabled: bool = True
+    cloud: bool = False
 
     @classmethod
     def from_dict(cls, name: str, raw: dict[str, Any]) -> "ServerConfig":
@@ -147,6 +148,7 @@ class ServerConfig:
             allowlist={str(a) for a in allowlist},
             tool_modes=modes,
             enabled=bool(raw.get("enabled", True)),
+            cloud=bool(raw.get("cloud", False)),
         )
 
 
@@ -213,7 +215,7 @@ class StdioMcpClient:
             {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "murmur-ai", "version": "1.2.88"},
+                "clientInfo": {"name": "murmur-ai", "version": "1.2.89"},
             },
         )
         self.notify("notifications/initialized", {})

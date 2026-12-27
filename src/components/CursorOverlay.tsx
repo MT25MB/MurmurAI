@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { WS_URL, type ServerMessage } from "../lib/websocket";
+import { useMurmurSocket, type ServerMessage } from "../lib/websocket";
 
 interface Marker {
   x: number;
@@ -30,6 +30,8 @@ function colorFor(token?: string): string {
  * Click-through, always-on-top overlay. It reacts to real events emitted by the
  * backend: a cursor marker immediately before an automated click or drag, and
  * guidance annotations (rings + callouts) used by the "show me where" mode.
+ * Messages are consumed through the shared `useMurmurSocket` hook, so the
+ * overlay never opens its own duplicate WebSocket.
  */
 export default function CursorOverlay() {
   const [marker, setMarker] = useState<Marker | null>(null);
@@ -37,9 +39,11 @@ export default function CursorOverlay() {
   const markerTimer = useRef<number | undefined>(undefined);
   const annotationTimers = useRef<number[]>([]);
   const nextId = useRef(0);
+  const { lastMessage } = useMurmurSocket();
 
+  // Browser dev mode: skip the Tauri window sizing; the overlay still works
+  // inside the viewport.
   useEffect(() => {
-    let socket: WebSocket | undefined;
     let disposed = false;
 
     (async () => {
@@ -58,53 +62,56 @@ export default function CursorOverlay() {
       }
 
       if (disposed) return;
-      socket = new WebSocket(WS_URL);
-      socket.onmessage = (event: MessageEvent<string>) => {
-        try {
-          const msg = JSON.parse(event.data) as ServerMessage;
-          const scale = window.devicePixelRatio || 1;
-
-          if (msg.type === "cursor") {
-            setMarker({ x: msg.x / scale, y: msg.y / scale, kind: msg.kind ?? "click" });
-            window.clearTimeout(markerTimer.current);
-            markerTimer.current = window.setTimeout(() => setMarker(null), MARKER_TTL_MS);
-            return;
-          }
-
-          if (msg.type === "annotation") {
-            if (msg.kind === "clear") {
-              setAnnotations([]);
-              annotationTimers.current.forEach((timer) => window.clearTimeout(timer));
-              annotationTimers.current = [];
-              return;
-            }
-            const id = nextId.current++;
-            const annotation: Annotation = {
-              id,
-              kind: msg.kind,
-              x: msg.x / scale,
-              y: msg.y / scale,
-              w: Math.max(24, (msg.w ?? 48) / scale),
-              h: Math.max(24, (msg.h ?? 48) / scale),
-              text: msg.text,
-              color: msg.color ?? "blue",
-            };
-            setAnnotations((current) => [...current.slice(-(MAX_ANNOTATIONS - 1)), annotation]);
-            const timer = window.setTimeout(() => {
-              setAnnotations((current) => current.filter((item) => item.id !== id));
-              annotationTimers.current = annotationTimers.current.filter((value) => value !== timer);
-            }, ANNOTATION_TTL_MS);
-            annotationTimers.current.push(timer);
-          }
-        } catch {
-          // Ignore malformed frames; the overlay is purely informational.
-        }
-      };
     })();
 
     return () => {
       disposed = true;
-      socket?.close();
+    };
+  }, []);
+
+  // React to cursor markers and annotations from the shared socket stream.
+  useEffect(() => {
+    if (!lastMessage) return;
+    const msg: ServerMessage = lastMessage;
+    const scale = window.devicePixelRatio || 1;
+
+    if (msg.type === "cursor") {
+      setMarker({ x: msg.x / scale, y: msg.y / scale, kind: msg.kind ?? "click" });
+      window.clearTimeout(markerTimer.current);
+      markerTimer.current = window.setTimeout(() => setMarker(null), MARKER_TTL_MS);
+      return;
+    }
+
+    if (msg.type === "annotation") {
+      if (msg.kind === "clear") {
+        setAnnotations([]);
+        annotationTimers.current.forEach((timer) => window.clearTimeout(timer));
+        annotationTimers.current = [];
+        return;
+      }
+      const id = nextId.current++;
+      const annotation: Annotation = {
+        id,
+        kind: msg.kind,
+        x: msg.x / scale,
+        y: msg.y / scale,
+        w: Math.max(24, (msg.w ?? 48) / scale),
+        h: Math.max(24, (msg.h ?? 48) / scale),
+        text: msg.text,
+        color: msg.color ?? "blue",
+      };
+      setAnnotations((current) => [...current.slice(-(MAX_ANNOTATIONS - 1)), annotation]);
+      const timer = window.setTimeout(() => {
+        setAnnotations((current) => current.filter((item) => item.id !== id));
+        annotationTimers.current = annotationTimers.current.filter((value) => value !== timer);
+      }, ANNOTATION_TTL_MS);
+      annotationTimers.current.push(timer);
+    }
+  }, [lastMessage]);
+
+  // Clear transient overlays when the overlay unmounts.
+  useEffect(() => {
+    return () => {
       window.clearTimeout(markerTimer.current);
       annotationTimers.current.forEach((timer) => window.clearTimeout(timer));
       annotationTimers.current = [];
